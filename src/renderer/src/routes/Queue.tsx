@@ -3,10 +3,11 @@ import { useNavigation } from '../context/NavigationContext';
 import { useQueue } from '../context/QueueContext';
 import { Card } from '../components/Card';
 import { Button } from '../components/Button';
-import { QueueIcon, ScissorsIcon, TrashIcon, PauseIcon, PlayIcon } from '../components/Icons';
+import { QueueIcon, ScissorsIcon, PauseIcon, PlayIcon, SearchIcon } from '../components/Icons';
 import { Sparkline } from '../components/queue/Sparkline';
 import { FilterTabs, QueueFilterTab } from '../components/queue/FilterTabs';
 import { PlatformFilterTabs } from '../components/PlatformFilterTabs';
+import { SortDropdown, SortOption } from '../components/SortDropdown';
 import { normalizePlatform, PlatformFilter } from '../utils/platform';
 import { ActiveItemCard } from '../components/queue/ActiveItemCard';
 import { WaitingCard } from '../components/queue/WaitingCard';
@@ -62,9 +63,7 @@ export const QueueRoute: React.FC = () => {
     overallSpeedFormatted,
     overallEtaFormatted,
     waitingCount,
-    activeCount,
     doneCount,
-    failedCount,
     speedHistory,
     pauseItem,
     resumeItem,
@@ -105,11 +104,12 @@ export const QueueRoute: React.FC = () => {
     return `${m}:${s.toString().padStart(2, '0')}`;
   };
 
-  // Filter tab state persisted in localStorage
+  // Filter tab state persisted in localStorage (migrates legacy downloading/waiting -> active)
   const [activeFilter, setActiveFilter] = useState<QueueFilterTab>(() => {
     try {
       const saved = localStorage.getItem('youcut_queue_filter');
-      if (saved && ['all', 'downloading', 'waiting', 'done', 'failed'].includes(saved)) {
+      if (saved === 'downloading' || saved === 'waiting') return 'active';
+      if (saved && ['all', 'active', 'done', 'failed'].includes(saved)) {
         return saved as QueueFilterTab;
       }
     } catch {}
@@ -120,6 +120,30 @@ export const QueueRoute: React.FC = () => {
     setActiveFilter(tab);
     try {
       localStorage.setItem('youcut_queue_filter', tab);
+    } catch {}
+  };
+
+  // Search query state
+  const [searchQuery, setSearchQuery] = useState('');
+
+  // Sort option persisted in localStorage
+  const [sortBy, setSortBy] = useState<SortOption>(() => {
+    try {
+      const saved = localStorage.getItem('youcut_queue_sort');
+      if (
+        saved &&
+        ['newest', 'oldest', 'title_asc', 'title_desc', 'size_desc', 'size_asc'].includes(saved)
+      ) {
+        return saved as SortOption;
+      }
+    } catch {}
+    return 'newest';
+  });
+
+  const handleSelectSort = (next: SortOption) => {
+    setSortBy(next);
+    try {
+      localStorage.setItem('youcut_queue_sort', next);
     } catch {}
   };
 
@@ -217,75 +241,150 @@ export const QueueRoute: React.FC = () => {
     return cards;
   }, [groups, items, order]);
 
+  // Leaf items attached to rendered cards (single source of truth for counts & shown ratio)
+  const visibleLeafItems = useMemo(() => {
+    const leaf: typeof items = [];
+    for (const card of allCards) {
+      if (card.type === 'item') leaf.push(card.item);
+      else leaf.push(...card.children);
+    }
+    return leaf;
+  }, [allCards]);
+
   // Live counts per platform (leaf items)
   const platformCounts = useMemo(() => {
     const counts: Record<PlatformFilter, number> = {
-      all: items.length,
+      all: visibleLeafItems.length,
       youtube: 0,
       instagram: 0,
       facebook: 0
     };
-    for (const item of items) {
+    for (const item of visibleLeafItems) {
       counts[normalizePlatform(item.platform)]++;
     }
     return counts;
-  }, [items]);
+  }, [visibleLeafItems]);
 
   // Status counts scoped to selected platform filter
   const statusCounts = useMemo(() => {
     const scoped =
       platformFilter === 'all'
-        ? items
-        : items.filter((i) => normalizePlatform(i.platform) === platformFilter);
+        ? visibleLeafItems
+        : visibleLeafItems.filter((i) => normalizePlatform(i.platform) === platformFilter);
     return {
       all: scoped.length,
-      downloading: scoped.filter((i) => i.status === 'downloading' || i.status === 'paused').length,
-      waiting: scoped.filter((i) => i.status === 'waiting').length,
+      active: scoped.filter(
+        (i) => i.status === 'downloading' || i.status === 'paused' || i.status === 'waiting'
+      ).length,
       done: scoped.filter((i) => i.status === 'done' || i.status === 'warning').length,
       failed: scoped.filter((i) => i.status === 'failed').length
     };
-  }, [items, platformFilter]);
+  }, [visibleLeafItems, platformFilter]);
 
-  // Apply status + platform filters
-  const filteredCards = useMemo(() => {
+  // Apply search + status + platform filters and sort
+  const { filteredCards, shownLeafCount } = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
     const matchesPlatform = (platform?: string) =>
       platformFilter === 'all' || normalizePlatform(platform) === platformFilter;
-
-    return allCards.filter((card) => {
-      if (card.type === 'item') {
-        if (!matchesPlatform(card.item.platform)) return false;
-        if (activeFilter === 'all') return true;
-        if (activeFilter === 'downloading') return card.item.status === 'downloading' || card.item.status === 'paused';
-        if (activeFilter === 'waiting') return card.item.status === 'waiting';
-        if (activeFilter === 'done') return card.item.status === 'done' || card.item.status === 'warning';
-        if (activeFilter === 'failed') return card.item.status === 'failed';
-        return true;
-      } else {
-        const matchingChildren = card.children.filter((c) => matchesPlatform(c.platform));
-        if (matchingChildren.length === 0) return false;
-        if (activeFilter === 'all') return true;
-        if (activeFilter === 'downloading') {
-          return matchingChildren.some((c) => c.status === 'downloading' || c.status === 'paused');
-        }
-        if (activeFilter === 'waiting') {
-          return matchingChildren.some((c) => c.status === 'waiting');
-        }
-        if (activeFilter === 'done') {
-          return matchingChildren.every((c) => c.status === 'done' || c.status === 'warning');
-        }
-        if (activeFilter === 'failed') {
-          return matchingChildren.some((c) => c.status === 'failed');
-        }
-        return true;
+    const matchesStatus = (status: string) => {
+      if (activeFilter === 'all') return true;
+      if (activeFilter === 'active') {
+        return status === 'downloading' || status === 'paused' || status === 'waiting';
       }
+      if (activeFilter === 'done') return status === 'done' || status === 'warning';
+      if (activeFilter === 'failed') return status === 'failed';
+      return true;
+    };
+    const itemMatchesQuery = (item: (typeof items)[0]) => {
+      if (!q) return true;
+      return (
+        item.title.toLowerCase().includes(q) ||
+        item.url.toLowerCase().includes(q) ||
+        Boolean(item.fileName && item.fileName.toLowerCase().includes(q)) ||
+        item.format.toLowerCase().includes(q) ||
+        item.quality.toLowerCase().includes(q)
+      );
+    };
+
+    let shown = 0;
+    const nextCards = allCards.filter((card) => {
+      if (card.type === 'item') {
+        const ok =
+          matchesPlatform(card.item.platform) &&
+          matchesStatus(card.item.status) &&
+          itemMatchesQuery(card.item);
+        if (ok) shown += 1;
+        return ok;
+      }
+
+      const groupTitleMatches =
+        !q ||
+        card.group.title.toLowerCase().includes(q) ||
+        Boolean(card.group.channel && card.group.channel.toLowerCase().includes(q));
+      const matchingChildren = card.children.filter(
+        (c) =>
+          matchesPlatform(c.platform) &&
+          matchesStatus(c.status) &&
+          (groupTitleMatches || itemMatchesQuery(c))
+      );
+      if (matchingChildren.length === 0) return false;
+      shown += matchingChildren.length;
+      return true;
     });
-  }, [allCards, activeFilter, platformFilter]);
 
-  const hasActiveFilters = activeFilter !== 'all' || platformFilter !== 'all';
+    const getCardTimestamp = (c: (typeof allCards)[0]) =>
+      c.type === 'group' ? c.group.createdAt || 0 : c.item.addedAt || 0;
+    const getCardTitle = (c: (typeof allCards)[0]) =>
+      c.type === 'group' ? c.group.title || '' : c.item.title || '';
+    const getCardSize = (c: (typeof allCards)[0]) =>
+      c.type === 'group'
+        ? c.children.reduce((sum, ch) => sum + (ch.sizeBytes || 0), 0)
+        : c.item.sizeBytes || 0;
 
-  const totalCardCount = allCards.length;
-  const isAnyPaused = items.some((i) => i.status === 'paused');
-  const isAnyDownloading = items.some((i) => i.status === 'downloading');
+    if (sortBy === 'oldest') {
+      nextCards.sort((a, b) => getCardTimestamp(a) - getCardTimestamp(b));
+    } else if (sortBy === 'title_asc') {
+      nextCards.sort((a, b) => getCardTitle(a).localeCompare(getCardTitle(b)));
+    } else if (sortBy === 'title_desc') {
+      nextCards.sort((a, b) => getCardTitle(b).localeCompare(getCardTitle(a)));
+    } else if (sortBy === 'size_desc') {
+      nextCards.sort((a, b) => getCardSize(b) - getCardSize(a));
+    } else if (sortBy === 'size_asc') {
+      nextCards.sort((a, b) => getCardSize(a) - getCardSize(b));
+    }
+
+    return { filteredCards: nextCards, shownLeafCount: shown };
+  }, [allCards, activeFilter, platformFilter, searchQuery, sortBy]);
+
+  const hasActiveFilters =
+    activeFilter !== 'all' || platformFilter !== 'all' || searchQuery.trim().length > 0;
+
+  const totalLeafCount = visibleLeafItems.length;
+  const downloadingLeafCount = visibleLeafItems.filter((i) => i.status === 'downloading').length;
+  const pausedLeafCount = visibleLeafItems.filter((i) => i.status === 'paused').length;
+  const waitingLeafCount = visibleLeafItems.filter((i) => i.status === 'waiting').length;
+  const failedLeafCount = visibleLeafItems.filter((i) => i.status === 'failed').length;
+  const isAnyPaused = pausedLeafCount > 0;
+  const isAnyDownloading = downloadingLeafCount > 0;
+
+  const headerSubtitle = useMemo(() => {
+    if (totalLeafCount === 0) return 'No downloads queued yet.';
+    if (
+      downloadingLeafCount === 0 &&
+      waitingLeafCount === 0 &&
+      pausedLeafCount === 0 &&
+      failedLeafCount === 0
+    ) {
+      return `All done · ${totalLeafCount} ${totalLeafCount === 1 ? 'file' : 'files'} · nothing waiting`;
+    }
+    const parts: string[] = [];
+    if (downloadingLeafCount > 0) parts.push(`${downloadingLeafCount} downloading`);
+    if (waitingLeafCount > 0) parts.push(`${waitingLeafCount} waiting`);
+    if (pausedLeafCount > 0) parts.push(`${pausedLeafCount} paused`);
+    if (failedLeafCount > 0) parts.push(`${failedLeafCount} failed`);
+    parts.push(`${totalLeafCount} ${totalLeafCount === 1 ? 'file' : 'files'}`);
+    return parts.join(' · ');
+  }, [totalLeafCount, downloadingLeafCount, waitingLeafCount, pausedLeafCount, failedLeafCount]);
 
   return (
     <div className="flex-1 flex flex-col gap-5 p-4 sm:p-6 lg:p-8 overflow-y-auto max-w-5xl mx-auto w-full min-w-0 box-border">
@@ -308,8 +407,8 @@ export const QueueRoute: React.FC = () => {
               })()}
             </span>
           </div>
-          <p className="text-foreground-muted text-xs">
-            Downloads run one after another and are checked automatically.
+          <p className="text-foreground-muted text-xs tabular-nums">
+            {headerSubtitle}
           </p>
         </div>
 
@@ -324,25 +423,24 @@ export const QueueRoute: React.FC = () => {
               <PlayIcon size={14} />
               <span>Resume all</span>
             </Button>
-          ) : (
+          ) : isAnyDownloading || waitingCount > 0 ? (
             <Button
               variant="secondary"
               size="md"
-              disabled={!isAnyDownloading && waitingCount === 0}
               onClick={pauseAll}
-              className="flex items-center gap-2 font-medium disabled:opacity-40"
+              className="flex items-center gap-2 font-medium"
             >
               <PauseIcon size={14} />
               <span>Pause all</span>
             </Button>
-          )}
+          ) : null}
 
           <Button
-            variant="ghost"
+            variant="secondary"
             size="md"
             disabled={doneCount === 0}
             onClick={clearCompleted}
-            className="flex items-center gap-1.5 text-foreground-muted hover:text-foreground disabled:opacity-30"
+            className="flex items-center gap-1.5 font-medium disabled:opacity-40"
           >
             <span>Clear completed</span>
           </Button>
@@ -422,21 +520,66 @@ export const QueueRoute: React.FC = () => {
         </div>
       </Card>
 
-      {/* Status & Platform Filter Tabs */}
-      <div className="flex flex-none flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 min-w-0">
-        <FilterTabs
-          activeTab={activeFilter}
-          counts={statusCounts}
-          onSelect={handleSelectFilter}
-        />
+      {/* Search, Status, Sort & Platform Filters */}
+      <div className="flex flex-none flex-col gap-3 min-w-0">
+        {/* Row 1: Search + Status Segmented Pill + Sort Dropdown */}
+        <div className="flex flex-col lg:flex-row lg:items-center gap-2.5 min-w-0">
+          <label className="shrink-0 w-full lg:w-auto lg:flex-1 min-w-0 h-11 box-border flex items-center gap-2.5 px-3.5 rounded-[14px] bg-inset border border-border hover:border-border-strong focus-within:border-accent transition-colors">
+            <SearchIcon size={15} className="text-foreground-muted flex-none" />
+            <input
+              type="text"
+              data-testid="queue-search-input"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search by title..."
+              aria-label="Search queue by title"
+              className="flex-1 min-w-0 bg-transparent border-0 outline-none text-foreground font-sans text-[13px] placeholder:text-foreground-subtle"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear search"
+                title="Clear search"
+                className="w-6 h-6 rounded-full flex items-center justify-center text-foreground-muted hover:text-foreground hover:bg-surface transition-colors flex-none text-xs cursor-pointer"
+              >
+                ✕
+              </button>
+            )}
+          </label>
 
-        <PlatformFilterTabs
-          activePlatform={platformFilter}
-          counts={platformCounts}
-          onSelect={handleSelectPlatformFilter}
-          layoutId="queue-platform-pill"
-          ariaLabel="Filter queue by platform"
-        />
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 flex-none">
+            <FilterTabs
+              activeTab={activeFilter}
+              counts={statusCounts}
+              onSelect={handleSelectFilter}
+            />
+
+            <SortDropdown
+              value={sortBy}
+              onChange={handleSelectSort}
+              ariaLabel="Sort queue"
+              testId="queue-sort-trigger"
+            />
+          </div>
+        </div>
+
+        {/* Row 2: Platform Filter Pills + Shown Count */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 min-w-0">
+          <PlatformFilterTabs
+            activePlatform={platformFilter}
+            counts={platformCounts}
+            onSelect={handleSelectPlatformFilter}
+            ariaLabel="Filter queue by platform"
+          />
+
+          <span
+            data-testid="queue-shown-count"
+            className="text-xs text-foreground-muted font-medium tabular-nums whitespace-nowrap flex-none ml-auto"
+          >
+            {shownLeafCount} of {totalLeafCount} shown
+          </span>
+        </div>
       </div>
 
       {/* Queue Body List */}
@@ -460,6 +603,7 @@ export const QueueRoute: React.FC = () => {
               variant="secondary"
               size="md"
               onClick={() => {
+                setSearchQuery('');
                 handleSelectFilter('all');
                 handleSelectPlatformFilter('all');
               }}

@@ -340,32 +340,46 @@ class UpdatesManager {
     logPath: string
   ): string {
     const esc = (p: string) => p.replace(/'/g, "''");
-    return [
+    const lines = [
       "$ErrorActionPreference = 'Continue'",
       `$parentPid = ${parentPid}`,
       `$installer = '${esc(installerPath)}'`,
       `$appExe = '${esc(relaunchExePath)}'`,
       `$log = '${esc(logPath)}'`,
-      "Add-Content -Path $log -Value \"[$(Get-Date -Format o)] Waiting for PID $parentPid to exit...\" -Encoding UTF8",
-      "for ($i = 0; $i -lt 40; $i++) {",
-      "  if (-not (Get-Process -Id $parentPid -ErrorAction SilentlyContinue)) { break }",
-      "  Start-Sleep -Milliseconds 500",
-      "}",
-      "Start-Sleep -Milliseconds 600",
+      '$exitCode = 1'
+    ];
+    if (parentPid > 0) {
+      lines.push(
+        "Add-Content -Path $log -Value \"[$(Get-Date -Format o)] Waiting for PID $parentPid to exit...\" -Encoding UTF8",
+        "for ($i = 0; $i -lt 40; $i++) {",
+        "  if (-not (Get-Process -Id $parentPid -ErrorAction SilentlyContinue)) { break }",
+        "  Start-Sleep -Milliseconds 500",
+        "}",
+        "Start-Sleep -Milliseconds 600"
+      );
+    } else {
+      lines.push(
+        "Add-Content -Path $log -Value \"[$(Get-Date -Format o)] Installing update from dev mode (no parent wait)...\" -Encoding UTF8"
+      );
+    }
+    lines.push(
       "try {",
       "  $p = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru",
-      "  Add-Content -Path $log -Value \"[$(Get-Date -Format o)] Installer exit code: $($p.ExitCode)\" -Encoding UTF8",
-      "  if ($p.ExitCode -eq 0) {",
+      "  $exitCode = $p.ExitCode",
+      "  Add-Content -Path $log -Value \"[$(Get-Date -Format o)] Installer exit code: $exitCode\" -Encoding UTF8",
+      "  if ($exitCode -eq 0) {",
       "    Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue",
       "  }",
       "} catch {",
       "  Add-Content -Path $log -Value \"[$(Get-Date -Format o)] Installer launch error: $($_.Exception.Message)\" -Encoding UTF8",
       "} finally {",
-      "  if (Test-Path -LiteralPath $appExe) {",
+      "  if ($exitCode -eq 0 -and (Test-Path -LiteralPath $appExe)) {",
       "    Start-Process -FilePath $appExe | Out-Null",
       "  }",
-      "}"
-    ].join('\r\n');
+      "}",
+      'exit $exitCode'
+    );
+    return lines.join('\r\n');
   }
 
   private async checkYouCutUpdate(): Promise<void> {
@@ -705,19 +719,19 @@ class UpdatesManager {
       const downloadUrl = this.state.tools.youcut.downloadUrl || '';
       const isDirectExe = downloadUrl.toLowerCase().endsWith('.exe');
 
-      // Dev builds or releases missing a direct .exe asset fall back safely to the release page
-      if (!app?.isPackaged || process.platform !== 'win32' || !isDirectExe) {
-        if (!app?.isPackaged) {
-          this.state.tools.youcut.status = 'error';
-          this.state.tools.youcut.errorMessage =
-            'In-app install runs in the packaged Windows app (not dev mode).';
-          this.state.tools.youcut.retryable = true;
-          this.broadcastState();
-          return;
-        }
+      // Non-Windows platforms or releases missing a direct .exe asset fall back safely to the release page
+      if (process.platform !== 'win32' || !isDirectExe) {
         shell.openExternal(releaseUrl);
         return;
       }
+
+      const isPackaged = Boolean(app?.isPackaged);
+      const installedExePath = path.join(
+        process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'),
+        'Programs',
+        'YouCut',
+        'YouCut.exe'
+      );
 
       // Never terminate active downloads mid-transfer
       const queueItems = queueManager.getItems();
@@ -781,26 +795,58 @@ class UpdatesManager {
         fs.renameSync(partPath, finalInstallerPath);
 
         const script = this.buildSelfUpdateScript(
-          process.pid,
+          isPackaged ? process.pid : 0,
           finalInstallerPath,
-          process.execPath,
+          isPackaged ? process.execPath : installedExePath,
           logPath
         );
         fs.writeFileSync(scriptPath, script, 'utf-8');
 
-        this.state.tools.youcut.speed = 'Restarting...';
-        this.broadcastState();
+        if (isPackaged) {
+          this.state.tools.youcut.speed = 'Restarting...';
+          this.broadcastState();
 
-        const helper = spawn(
-          'powershell.exe',
-          ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', scriptPath],
-          { detached: true, stdio: 'ignore', windowsHide: true }
-        );
-        helper.unref();
+          const helper = spawn(
+            'powershell.exe',
+            ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', scriptPath],
+            { detached: true, stdio: 'ignore', windowsHide: true }
+          );
+          helper.unref();
 
-        setTimeout(() => {
-          app.quit();
-        }, 400);
+          setTimeout(() => {
+            app.quit();
+          }, 400);
+        } else {
+          this.state.tools.youcut.speed = `Installing ${verTag}...`;
+          this.broadcastState();
+
+          const helper = spawn(
+            'powershell.exe',
+            ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', scriptPath],
+            { stdio: 'ignore', windowsHide: true }
+          );
+          helper.on('error', (spawnErr) => {
+            this.state.tools.youcut.status = 'error';
+            this.state.tools.youcut.errorMessage = spawnErr.message || 'Failed to launch installer helper';
+            this.state.tools.youcut.retryable = true;
+            this.broadcastState();
+          });
+          helper.on('close', (code) => {
+            if (code === 0) {
+              this.state.tools.youcut.status = 'upToDate';
+              this.state.tools.youcut.progress = 100;
+              this.state.tools.youcut.speed = '';
+              this.state.tools.youcut.errorMessage = '';
+              this.state.tools.youcut.retryable = false;
+              this.state.tools.youcut.checkedAt = `Installed ${verTag} · launched desktop app`;
+            } else {
+              this.state.tools.youcut.status = 'error';
+              this.state.tools.youcut.errorMessage = `Installer exited with code ${code ?? 'unknown'}. See update.log for details.`;
+              this.state.tools.youcut.retryable = true;
+            }
+            this.broadcastState();
+          });
+        }
       } catch (err: any) {
         try { if (fs.existsSync(partPath)) fs.unlinkSync(partPath); } catch {}
         if (err?.name === 'AbortError') return;

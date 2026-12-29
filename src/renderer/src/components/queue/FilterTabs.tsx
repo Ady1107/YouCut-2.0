@@ -1,13 +1,13 @@
 import React from 'react';
+import { motion, useReducedMotion } from 'framer-motion';
 
-export type QueueFilterTab = 'all' | 'downloading' | 'waiting' | 'done' | 'failed';
+export type QueueFilterTab = 'all' | 'active' | 'done' | 'failed';
 
 export interface FilterTabsProps {
   activeTab: QueueFilterTab;
   counts: {
     all: number;
-    downloading: number;
-    waiting: number;
+    active: number;
     done: number;
     failed: number;
   };
@@ -21,10 +21,11 @@ export const FilterTabs: React.FC<FilterTabsProps> = ({
   onSelect,
   className = ''
 }) => {
+  const prefersReducedMotion = useReducedMotion();
+
   const tabs: Array<{ id: QueueFilterTab; label: string; count: number }> = [
     { id: 'all', label: 'All', count: counts.all },
-    { id: 'downloading', label: 'Downloading', count: counts.downloading },
-    { id: 'waiting', label: 'Waiting', count: counts.waiting },
+    { id: 'active', label: 'Active', count: counts.active },
     { id: 'done', label: 'Done', count: counts.done },
     { id: 'failed', label: 'Failed', count: counts.failed }
   ];
@@ -33,29 +34,40 @@ export const FilterTabs: React.FC<FilterTabsProps> = ({
     <div
       role="tablist"
       aria-label="Filter queue items"
-      className={`inline-flex flex-none shrink-0 self-start items-center gap-1 p-1 rounded-[14px] bg-inset border border-border-subtle max-w-full overflow-x-auto ${className}`}
+      className={`inline-flex flex-none shrink-0 items-center gap-0.5 p-1 h-11 rounded-[14px] bg-inset border border-border-subtle max-w-full overflow-x-auto ${className}`}
     >
       {tabs.map((tab) => {
         const isSelected = activeTab === tab.id;
         return (
           <button
             key={tab.id}
+            type="button"
             role="tab"
             aria-selected={isSelected}
             tabIndex={isSelected ? 0 : -1}
+            data-testid={`queue-status-tab-${tab.id}`}
             onClick={() => onSelect(tab.id)}
-            className={`flex items-center gap-2 px-3 sm:px-3.5 py-1.5 rounded-[10px] text-xs font-medium whitespace-nowrap flex-none transition-all select-none ${
+            className={`relative h-full px-3.5 rounded-[10px] text-xs flex items-center gap-1.5 whitespace-nowrap flex-none transition-colors select-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tintText ${
               isSelected
-                ? 'bg-card text-foreground shadow-sm font-semibold border border-border-strong'
-                : 'text-foreground-muted hover:text-foreground hover:bg-surface/50 border border-transparent'
+                ? 'text-accent-onAccent font-semibold'
+                : 'text-foreground-muted hover:text-foreground font-medium'
             }`}
           >
-            <span>{tab.label}</span>
+            {isSelected && (
+              <motion.span
+                layoutId="queue-status-pill"
+                transition={
+                  prefersReducedMotion
+                    ? { duration: 0 }
+                    : { type: 'spring', stiffness: 460, damping: 36 }
+                }
+                className="absolute inset-0 rounded-[10px] bg-accent shadow-sm"
+              />
+            )}
+            <span className="relative z-10">{tab.label}</span>
             <span
-              className={`text-[11px] font-mono px-1.5 py-0.2 rounded-full ${
-                isSelected
-                  ? 'bg-surface text-foreground-subtle'
-                  : 'text-foreground-subtle/70'
+              className={`relative z-10 font-mono tabular-nums ${
+                isSelected ? 'text-accent-onAccent/85 font-semibold' : 'text-foreground-subtle'
               }`}
             >
               {tab.count}

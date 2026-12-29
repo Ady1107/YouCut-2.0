@@ -299,5 +299,17 @@ describe('Updates Manager Real State Inspection', () => {
     expect(script).toContain("User''s Dir");
     expect(script).toContain("ArgumentList '/S' -Wait -PassThru");
     expect(script).toContain('Start-Process -FilePath $appExe');
+    expect(script).toContain('exit $exitCode');
+
+    const devScript = updatesManager.buildSelfUpdateScript(
+      0,
+      'C:\\Temp\\YouCut-Setup-2.3.0.exe',
+      'C:\\Users\\Demo\\AppData\\Local\\Programs\\YouCut\\YouCut.exe',
+      'C:\\Users\\Demo\\AppData\\Roaming\\YouCut2\\update.log'
+    );
+    expect(devScript).toContain('$parentPid = 0');
+    expect(devScript).not.toContain('Waiting for PID');
+    expect(devScript).toContain('no parent wait');
+    expect(devScript).toContain('exit $exitCode');
   });
 });

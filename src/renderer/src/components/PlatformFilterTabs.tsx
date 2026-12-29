@@ -1,12 +1,11 @@
 import React from 'react';
-import { motion, useReducedMotion } from 'framer-motion';
 import { PLATFORM_STYLES, PlatformFilter } from '../utils/platform';
 
 export interface PlatformFilterTabsProps {
   activePlatform: PlatformFilter;
   counts: Record<PlatformFilter, number>;
   onSelect: (platform: PlatformFilter) => void;
-  layoutId: string;
+  layoutId?: string;
   ariaLabel?: string;
   className?: string;
 }
@@ -17,28 +16,32 @@ export const PlatformFilterTabs: React.FC<PlatformFilterTabsProps> = ({
   activePlatform,
   counts,
   onSelect,
-  layoutId,
   ariaLabel = 'Filter by platform',
   className = ''
 }) => {
-  const prefersReducedMotion = useReducedMotion();
-
   return (
     <div
       role="tablist"
       aria-label={ariaLabel}
-      className={`inline-flex flex-none self-start items-center gap-1 p-1 rounded-[14px] bg-inset border border-border-subtle max-w-full overflow-x-auto ${className}`}
+      className={`flex flex-wrap items-center gap-2 min-w-0 ${className}`}
     >
       {FILTERS.map((filter) => {
         const isSelected = activePlatform === filter;
         const count = counts[filter] || 0;
         const style = filter === 'all' ? null : PLATFORM_STYLES[filter];
-        const Icon = style?.icon;
 
-        const pillClasses =
+        const activeClasses =
           filter === 'all'
-            ? 'bg-card border border-border-strong shadow-sm'
-            : `${style!.bg} border ${style!.border} shadow-sm`;
+            ? 'bg-accent-tint border-accent text-foreground font-semibold'
+            : filter === 'youtube'
+              ? 'bg-[var(--accent-youtube-tint)] border-[var(--accent-youtube)] text-[var(--accent-youtube-tint-text)] font-semibold'
+              : filter === 'instagram'
+                ? 'bg-[var(--accent-instagram-tint)] border-[var(--accent-instagram)] text-[var(--accent-instagram-tint-text)] font-semibold'
+                : 'bg-[var(--accent-facebook-tint)] border-[var(--accent-facebook)] text-[var(--accent-facebook-tint-text)] font-semibold';
+
+        const inactiveClasses = `bg-inset border-border text-foreground-subtle hover:text-foreground ${
+          style ? style.hoverBorder : 'hover:border-border-strong'
+        } font-medium`;
 
         return (
           <button
@@ -49,39 +52,14 @@ export const PlatformFilterTabs: React.FC<PlatformFilterTabsProps> = ({
             tabIndex={isSelected ? 0 : -1}
             data-testid={`platform-filter-${filter}`}
             onClick={() => onSelect(filter)}
-            className={`relative h-8 px-2.5 sm:px-3 rounded-[10px] text-xs flex items-center gap-1.5 whitespace-nowrap flex-none transition-colors select-none cursor-pointer ${
-              isSelected
-                ? style
-                  ? `${style.text} font-semibold`
-                  : 'text-foreground font-semibold'
-                : 'text-foreground-muted hover:text-foreground font-medium'
+            className={`h-9 px-3.5 sm:px-4 rounded-full border text-xs inline-flex items-center gap-1.5 whitespace-nowrap flex-none transition-colors select-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tintText ${
+              isSelected ? activeClasses : inactiveClasses
             }`}
           >
-            {isSelected && (
-              <motion.span
-                layoutId={layoutId}
-                transition={
-                  prefersReducedMotion
-                    ? { duration: 0 }
-                    : { type: 'spring', stiffness: 450, damping: 34 }
-                }
-                className={`absolute inset-0 rounded-[10px] ${pillClasses}`}
-              />
-            )}
-            {Icon && (
-              <Icon
-                size={13}
-                className={`relative z-10 flex-none ${isSelected ? '' : 'opacity-75'}`}
-              />
-            )}
-            <span className="relative z-10">{style ? style.label : 'All'}</span>
+            <span>{style ? style.label : 'All platforms'}</span>
             <span
-              className={`relative z-10 text-[11px] font-mono tabular-nums px-1.5 rounded-full ${
-                isSelected
-                  ? style
-                    ? 'bg-card/80 text-current'
-                    : 'bg-surface text-foreground-subtle'
-                  : 'text-foreground-subtle/80'
+              className={`font-mono tabular-nums ${
+                isSelected ? 'opacity-85' : 'text-foreground-muted'
               }`}
             >
               {count}

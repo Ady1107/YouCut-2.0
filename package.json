@@ -1,6 +1,6 @@
 {
   "name": "youcut-2.0",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "YouCut v2.0 - Fast, frame-accurate desktop video clipper",
   "main": "./out/main/index.js",
   "author": "Ady1107",

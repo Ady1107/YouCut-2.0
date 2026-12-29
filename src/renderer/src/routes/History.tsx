@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { useNavigation } from '../context/NavigationContext';
 import { formatBytes } from '../../../shared/format';
@@ -13,10 +13,13 @@ import {
   PlayIcon,
   ChevronDownIcon,
   CheckIcon,
-  RefreshCwIcon
+  RefreshCwIcon,
+  LinkIcon
 } from '../components/Icons';
 import { secondsToMs } from '../utils/time';
+import { writeClipboardText } from '../utils/clipboard';
 import { PlatformFilterTabs } from '../components/PlatformFilterTabs';
+import { SortDropdown, SortOption } from '../components/SortDropdown';
 import { PLATFORM_STYLES, PlatformFilter } from '../utils/platform';
 
 export interface HistoryRecord {
@@ -58,8 +61,55 @@ export const HistoryRoute: React.FC = () => {
   const [historyItems, setHistoryItems] = useState<HistoryRecord[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [platformFilter, setPlatformFilter] = useState<PlatformFilter>('all');
+  const [sortBy, setSortBy] = useState<SortOption>(() => {
+    try {
+      const saved = localStorage.getItem('youcut_history_sort');
+      if (
+        saved &&
+        ['newest', 'oldest', 'title_asc', 'title_desc', 'size_desc', 'size_asc'].includes(saved)
+      ) {
+        return saved as SortOption;
+      }
+    } catch {}
+    return 'newest';
+  });
+  const handleSelectSort = (next: SortOption) => {
+    setSortBy(next);
+    try {
+      localStorage.setItem('youcut_history_sort', next);
+    } catch {}
+  };
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const copiedTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopyUrl = async (id: string, targetUrl?: string) => {
+    const cleanUrl = (targetUrl || '').trim();
+    if (!cleanUrl) {
+      showToast('No source video link available for this item', 'info');
+      return;
+    }
+    const ok = await writeClipboardText(cleanUrl);
+    if (ok) {
+      setCopiedId(id);
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = window.setTimeout(() => {
+        setCopiedId((prev) => (prev === id ? null : prev));
+      }, 1600);
+      showToast('Video link copied', 'success');
+    } else {
+      showToast('Could not copy video link', 'error');
+    }
+  };
 
   const loadHistory = async () => {
     setIsRefreshing(true);
@@ -278,8 +328,29 @@ export const HistoryRoute: React.FC = () => {
       });
     }
 
+    const getTime = (e: HistoryEntry) =>
+      e.type === 'group' ? e.group.downloadedAt || 0 : e.record.downloadedAt || 0;
+    const getTitle = (e: HistoryEntry) =>
+      e.type === 'group' ? e.group.groupTitle || '' : e.record.title || '';
+    const getSize = (e: HistoryEntry) =>
+      e.type === 'group' ? e.group.totalSizeBytes || 0 : e.record.fileSizeBytes || 0;
+
+    if (sortBy === 'newest') {
+      entries.sort((a, b) => getTime(b) - getTime(a));
+    } else if (sortBy === 'oldest') {
+      entries.sort((a, b) => getTime(a) - getTime(b));
+    } else if (sortBy === 'title_asc') {
+      entries.sort((a, b) => getTitle(a).localeCompare(getTitle(b)));
+    } else if (sortBy === 'title_desc') {
+      entries.sort((a, b) => getTitle(b).localeCompare(getTitle(a)));
+    } else if (sortBy === 'size_desc') {
+      entries.sort((a, b) => getSize(b) - getSize(a));
+    } else if (sortBy === 'size_asc') {
+      entries.sort((a, b) => getSize(a) - getSize(b));
+    }
+
     return entries;
-  }, [filteredItems]);
+  }, [filteredItems, sortBy]);
 
   const hasActiveFilters = searchQuery.trim().length > 0 || platformFilter !== 'all';
 
@@ -367,39 +438,56 @@ export const HistoryRoute: React.FC = () => {
           </div>
         </Card>
 
-        {/* Search & Platform Filter Bar */}
-        <div className="flex flex-none flex-col md:flex-row md:items-center gap-3 min-w-0">
-          <label className="flex-1 min-w-0 h-11 box-border flex items-center gap-2.5 px-3.5 rounded-[14px] bg-card border border-border hover:border-border-strong focus-within:border-accent transition-colors">
-            <SearchIcon size={16} className="text-foreground-muted flex-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search downloads by title, playlist, or URL..."
-              className="flex-1 min-w-0 bg-transparent border-0 outline-none text-foreground font-sans text-[13px] placeholder:text-foreground-subtle"
-              aria-label="Search download history"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                aria-label="Clear search"
-                title="Clear search"
-                className="w-6 h-6 rounded-full flex items-center justify-center text-foreground-muted hover:text-foreground hover:bg-surface transition-colors flex-none text-xs cursor-pointer"
-              >
-                ✕
-              </button>
-            )}
-          </label>
+        {/* Search, Sort & Platform Filter Bar */}
+        <div className="flex flex-none flex-col gap-3 min-w-0">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 min-w-0">
+            <label className="shrink-0 w-full sm:w-auto sm:flex-1 min-w-0 h-11 box-border flex items-center gap-2.5 px-3.5 rounded-[14px] bg-inset border border-border hover:border-border-strong focus-within:border-accent transition-colors">
+              <SearchIcon size={15} className="text-foreground-muted flex-none" />
+              <input
+                type="text"
+                data-testid="history-search-input"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search by title, playlist, or URL..."
+                className="flex-1 min-w-0 bg-transparent border-0 outline-none text-foreground font-sans text-[13px] placeholder:text-foreground-subtle"
+                aria-label="Search download history"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear search"
+                  title="Clear search"
+                  className="w-6 h-6 rounded-full flex items-center justify-center text-foreground-muted hover:text-foreground hover:bg-surface transition-colors flex-none text-xs cursor-pointer"
+                >
+                  ✕
+                </button>
+              )}
+            </label>
 
-          <PlatformFilterTabs
-            activePlatform={platformFilter}
-            counts={summaryStats.platformCounts}
-            onSelect={setPlatformFilter}
-            layoutId="history-platform-pill"
-            ariaLabel="Filter history by platform"
-            className="md:self-auto"
-          />
+            <SortDropdown
+              value={sortBy}
+              onChange={handleSelectSort}
+              ariaLabel="Sort history"
+              testId="history-sort-trigger"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2.5 min-w-0">
+            <PlatformFilterTabs
+              activePlatform={platformFilter}
+              counts={summaryStats.platformCounts}
+              onSelect={setPlatformFilter}
+              ariaLabel="Filter history by platform"
+            />
+
+            <span
+              data-testid="history-shown-count"
+              className="text-xs text-foreground-muted font-medium tabular-nums whitespace-nowrap flex-none ml-auto"
+            >
+              {filteredItems.length} of {historyItems.length} shown
+            </span>
+          </div>
         </div>
 
         {/* History Items or Empty State */}
@@ -532,6 +620,27 @@ export const HistoryRoute: React.FC = () => {
                         </div>
 
                         <div className="flex items-center gap-1.5 flex-none ml-auto">
+                          <button
+                            type="button"
+                            data-testid={`history-copy-link-${item.id}`}
+                            disabled={!item.url}
+                            onClick={() => handleCopyUrl(item.id, item.url)}
+                            aria-label={copiedId === item.id ? 'Video link copied' : 'Copy video link'}
+                            title={
+                              !item.url
+                                ? 'No source URL saved'
+                                : copiedId === item.id
+                                  ? 'Copied!'
+                                  : `Copy video link: ${item.url}`
+                            }
+                            className={`w-8 h-8 rounded-[10px] border flex items-center justify-center transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                              copiedId === item.id
+                                ? 'bg-status-successTint border-status-success/40 text-status-success'
+                                : 'bg-surface border-border text-foreground-muted hover:text-foreground hover:border-border-strong'
+                            }`}
+                          >
+                            {copiedId === item.id ? <CheckIcon size={13} strokeWidth={2.6} /> : <LinkIcon size={13} />}
+                          </button>
                           <Button
                             variant="secondary"
                             size="sm"
@@ -749,6 +858,27 @@ export const HistoryRoute: React.FC = () => {
                                     <span className="hidden sm:inline text-status-success font-semibold text-[11px] whitespace-nowrap">
                                       Done
                                     </span>
+                                    <button
+                                      type="button"
+                                      data-testid={`history-copy-link-${item.id}`}
+                                      disabled={!item.url}
+                                      onClick={() => handleCopyUrl(item.id, item.url)}
+                                      aria-label={copiedId === item.id ? 'Video link copied' : 'Copy video link'}
+                                      title={
+                                        !item.url
+                                          ? 'No source URL saved'
+                                          : copiedId === item.id
+                                            ? 'Copied!'
+                                            : `Copy video link: ${item.url}`
+                                      }
+                                      className={`w-7 h-7 rounded-[8px] flex items-center justify-center transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                                        copiedId === item.id
+                                          ? 'text-status-success bg-status-successTint'
+                                          : 'text-foreground-muted hover:text-foreground hover:bg-surface'
+                                      }`}
+                                    >
+                                      {copiedId === item.id ? <CheckIcon size={12} strokeWidth={2.6} /> : <LinkIcon size={12} />}
+                                    </button>
                                     <button
                                       type="button"
                                       onClick={() => handleShowInFolder(item.filePath)}

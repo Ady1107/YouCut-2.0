@@ -96,6 +96,28 @@ export interface PlaylistDetectResult {
   videoId?: string;
 }
 
+export interface InstagramMediaInfo {
+  id: string;
+  title: string;
+  caption?: string;
+  duration: number;
+  durationFormatted: string;
+  uploader: string;
+  uploaderHandle?: string;
+  thumbnail: string;
+  previewUrl?: string;
+  webpageUrl: string;
+  viewCount?: number;
+  likeCount?: number;
+  uploadDate?: string;
+  width?: number;
+  height?: number;
+  isVertical: boolean;
+  isReel: boolean;
+  availableResolutions: string[];
+  sizeByResolution: Record<string, number>;
+}
+
 export interface QueueStatePayload {
   items: QueueItem[];
   groups: QueueGroup[];

@@ -787,7 +787,7 @@ class QueueManager {
     if (hasDeno) {
       args.push('--js-runtimes', `deno:${denoPath}`);
     }
-    if (this.itemClientFallback.has(item.id)) {
+    if (this.itemClientFallback.has(item.id) && item.platform === 'youtube') {
       args.push('--extractor-args', 'youtube:player_client=tv,android_vr,web');
     }
     args.push(
@@ -796,12 +796,6 @@ class QueueManager {
       '--progress-template',
       'download:progress:{"downloaded":"%(progress.downloaded_bytes)s","total":"%(progress.total_bytes)s","totalEst":"%(progress.total_bytes_estimate)s","speed":"%(progress.speed)s","eta":"%(progress.eta)s","status":"%(progress.status)s"}'
     );
-
-    if (settings.cookies?.file && fs.existsSync(settings.cookies.file)) {
-      args.push('--cookies', settings.cookies.file);
-    } else if (settings.cookies?.browser && settings.cookies.browser !== 'none') {
-      args.push('--cookies-from-browser', settings.cookies.browser.toLowerCase());
-    }
 
     // Playlist archive tracking using stable playlistId (not random group.id!)
     if (item.groupId) {

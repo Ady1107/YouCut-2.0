@@ -4,6 +4,7 @@ import { ProgressBar } from './ProgressBar';
 import { PauseIcon, PlayIcon } from '../Icons';
 import { secondsToMs } from '../../utils/time';
 import { formatMB } from '../../../../shared/format';
+import { getPlatformStyle } from '../../utils/platform';
 
 export interface ActiveItemCardProps {
   item: QueueItem;
@@ -53,10 +54,12 @@ export const ActiveItemCard: React.FC<ActiveItemCardProps> = ({
   const clipLabel = item.clip
     ? `Clip ${secondsToMs(item.clip.startSec)} - ${secondsToMs(item.clip.endSec)}`
     : 'Full video';
+  const pStyle = getPlatformStyle(item.platform);
+  const PIcon = pStyle.icon;
 
   return (
     <div
-      className={`p-4 rounded-[18px] bg-card border border-border-strong shadow-sm hover:border-border-muted transition-all flex flex-col gap-3.5 ${className}`}
+      className={`p-4 rounded-[18px] bg-card border border-border-strong shadow-sm ${pStyle.hoverBorder} transition-all flex flex-col gap-3.5 ${className}`}
     >
       <div className="flex flex-wrap sm:flex-nowrap items-center gap-3 min-w-0">
         {/* Thumbnail Preview */}
@@ -91,8 +94,9 @@ export const ActiveItemCard: React.FC<ActiveItemCardProps> = ({
 
           <div className="flex items-center flex-wrap gap-2 text-xs">
             {/* Platform pill */}
-            <span className="px-2 py-0.5 rounded-full bg-accent-tint text-accent-tintText font-semibold text-[11px] capitalize">
-              {item.platform}
+            <span className={`px-2 py-0.5 rounded-full ${pStyle.bg} ${pStyle.text} font-semibold text-[11px] inline-flex items-center gap-1 whitespace-nowrap`}>
+              <PIcon size={11} />
+              <span>{pStyle.label}</span>
             </span>
 
             {/* Format & Quality */}

@@ -1,40 +1,53 @@
 import React from 'react';
 import { Button } from './Button';
-import { InstagramIcon, FacebookIcon } from './Icons';
+import { YouTubeIcon, InstagramIcon, FacebookIcon } from './Icons';
 
 export interface WrongPlatformBannerProps {
-  detectedPlatform: 'Instagram' | 'Facebook';
+  detectedPlatform: 'YouTube' | 'Instagram' | 'Facebook';
+  currentPlatform?: 'YouTube' | 'Instagram' | 'Facebook';
   onSwitch: () => void;
   onDismiss: () => void;
 }
 
 export const WrongPlatformBanner: React.FC<WrongPlatformBannerProps> = ({
   detectedPlatform,
+  currentPlatform = 'YouTube',
   onSwitch,
   onDismiss
 }) => {
-  const isInstagram = detectedPlatform === 'Instagram';
+  const iconStyle =
+    detectedPlatform === 'Instagram'
+      ? 'bg-[var(--accent-instagram-tint)] text-[var(--accent-instagram-tint-text)]'
+      : detectedPlatform === 'Facebook'
+        ? 'bg-[var(--accent-facebook-tint)] text-[var(--accent-facebook-tint-text)]'
+        : 'bg-[var(--accent-youtube-tint)] text-[var(--accent-youtube-tint-text)]';
 
   return (
     <div
       role="alert"
-      className="w-full p-3 px-4 rounded-[14px] bg-[#1A1822] border border-[#3E2B40] flex items-center justify-between gap-4 animate-in fade-in duration-200"
+      className="w-full p-3 px-4 rounded-[14px] bg-card border border-border-strong flex flex-wrap items-center justify-between gap-3 shadow-sm"
     >
-      <div className="flex items-center gap-3">
-        <div className={`w-8 h-8 rounded-[10px] flex items-center justify-center ${isInstagram ? 'bg-[#2B1A26] text-[#F28BB8]' : 'bg-[#17233D] text-[#8DB4FF]'}`}>
-          {isInstagram ? <InstagramIcon size={18} /> : <FacebookIcon size={18} />}
+      <div className="flex items-center gap-3 min-w-0">
+        <div className={`w-8 h-8 rounded-[10px] flex items-center justify-center flex-none ${iconStyle}`}>
+          {detectedPlatform === 'Instagram' ? (
+            <InstagramIcon size={18} />
+          ) : detectedPlatform === 'Facebook' ? (
+            <FacebookIcon size={18} />
+          ) : (
+            <YouTubeIcon size={18} />
+          )}
         </div>
-        <div>
+        <div className="min-w-0">
           <div className="text-xs font-semibold text-foreground">
             {detectedPlatform} link detected
           </div>
           <div className="text-[11px] text-foreground-muted">
-            You are currently on the YouTube clipper. Would you like to switch to {detectedPlatform}?
+            You are currently on the {currentPlatform} tab. Would you like to switch to {detectedPlatform}?
           </div>
         </div>
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 flex-none">
         <Button
           variant="secondary"
           size="sm"

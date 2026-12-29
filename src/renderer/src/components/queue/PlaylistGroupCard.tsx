@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { QueueGroup, QueueItem } from '../../../../shared/types';
 import { formatBytes } from '../../../../shared/format';
 import { ProgressBar } from './ProgressBar';
+import { getPlatformStyle } from '../../utils/platform';
 import {
   CheckIcon,
   PauseIcon,
@@ -104,6 +105,9 @@ export const PlaylistGroupCard: React.FC<PlaylistGroupCardProps> = ({
 
   const formatText = group.options.format ? group.options.format.toUpperCase() : 'MP4';
   const qualityText = group.options.quality || 'Best available';
+  const groupPlatform = childrenItems[0]?.platform || (group.sourceUrl?.includes('instagram') ? 'instagram' : group.sourceUrl?.includes('facebook') ? 'facebook' : 'youtube');
+  const pStyle = getPlatformStyle(groupPlatform);
+  const PIcon = pStyle.icon;
 
   const visibleChildren = showAllChildren
     ? childrenItems
@@ -155,7 +159,7 @@ export const PlaylistGroupCard: React.FC<PlaylistGroupCardProps> = ({
 
   return (
     <div
-      className={`p-4 sm:p-5 rounded-[18px] bg-card border border-border-strong shadow-sm hover:border-border-muted transition-all flex flex-col gap-3.5 ${className}`}
+      className={`p-4 sm:p-5 rounded-[18px] bg-card border border-border-strong shadow-sm ${pStyle.hoverBorder} transition-all flex flex-col gap-3.5 ${className}`}
       data-testid="playlist-group-card"
     >
       {/* Group Header */}
@@ -185,8 +189,9 @@ export const PlaylistGroupCard: React.FC<PlaylistGroupCardProps> = ({
             </div>
 
             <div className="flex items-center flex-wrap gap-1.5">
-              <span className="px-2 py-0.5 rounded-full bg-accent-tint text-accent-tintText font-semibold text-[11px] capitalize whitespace-nowrap">
-                YouTube
+              <span className={`px-2 py-0.5 rounded-full ${pStyle.bg} ${pStyle.text} font-semibold text-[11px] inline-flex items-center gap-1 whitespace-nowrap`}>
+                <PIcon size={11} />
+                <span>{pStyle.label}</span>
               </span>
 
               <span className="px-2 py-0.5 rounded-full bg-surface text-foreground-subtle text-[11px] font-medium border border-border-subtle whitespace-nowrap">

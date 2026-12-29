@@ -9,6 +9,15 @@ import { updatesManager, ToolId } from './config/updates';
 import { queueManager } from './download/queue';
 import { historyStore } from './download/history';
 import { detectPlaylistUrl, fetchPlaylistInfo } from './download/playlist';
+import {
+  isInstagramUrl,
+  isInstagramReelUrl,
+  extractInstagramShortcode,
+  normalizeInstagramTitle,
+  extractShortSideResolutions,
+  pickInstagramPreviewUrl
+} from '../shared/instagram';
+import type { InstagramMediaInfo } from '../shared/types';
 
 const isDev = Boolean(!app?.isPackaged);
 
@@ -391,11 +400,18 @@ ipcMain.handle('dialog:open-directory', async (_event, defaultPath?: string) => 
 });
 
 ipcMain.handle('downloads:get-default', (_event, platform: string) => {
+  const targetPlatform = platform || 'YouTube';
   if (process.env.YOUCUT_DOWNLOADS_DIR) {
-    return getDefaultDownloadsDir(platform || 'YouTube');
+    return getDefaultDownloadsDir(targetPlatform);
   }
   const settings = settingsManager.getSettings();
-  return settings.downloads?.defaultFolder || getDefaultDownloadsDir(platform || 'YouTube');
+  if (settings.downloads?.lastFolderByPlatform?.[targetPlatform]) {
+    return settings.downloads.lastFolderByPlatform[targetPlatform];
+  }
+  if (targetPlatform !== 'YouTube') {
+    return getDefaultDownloadsDir(targetPlatform);
+  }
+  return settings.downloads?.defaultFolder || getDefaultDownloadsDir(targetPlatform);
 });
 
 // Settings IPC Handlers
@@ -408,77 +424,7 @@ ipcMain.handle('updates:check', (_event, tool: 'all' | ToolId) => updatesManager
 ipcMain.handle('updates:apply', (_event, tool: ToolId) => updatesManager.applyUpdate(tool));
 ipcMain.handle('updates:cancel', (_event, tool: ToolId) => updatesManager.cancelUpdate(tool));
 
-// Cookies & Diagnostics Handlers
-ipcMain.handle('cookies:check-browser', async (_event, browser: string) => {
-  if (!browser || browser.toLowerCase() === 'none') {
-    return '';
-  }
-  const bLower = browser.toLowerCase();
-  const ytdlpPath = getBinaryPath('yt-dlp');
-  if (!fs.existsSync(ytdlpPath)) {
-    return 'yt-dlp binary missing';
-  }
-
-  return new Promise((resolve) => {
-    execFile(
-      ytdlpPath,
-      ['--cookies-from-browser', bLower, '--simulate', '--no-warnings', 'https://www.youtube.com'],
-      { timeout: 8000 },
-      (err, _stdout, stderr) => {
-        if (!err) {
-          resolve('Cookies can be read');
-          return;
-        }
-        const errLower = (stderr || err.message || '').toLowerCase();
-        if (
-          errLower.includes('could not copy') ||
-          errLower.includes('cookie database') ||
-          errLower.includes('lock')
-        ) {
-          resolve(
-            `${browser} may block access while it is open: close it or use a cookies.txt file`
-          );
-        } else if (errLower.includes('not found') || errLower.includes('no profile')) {
-          resolve(`No ${browser} profile found`);
-        } else {
-          resolve(`Could not read cookies from ${browser}`);
-        }
-      }
-    );
-  });
-});
-
-ipcMain.handle('cookies:browse-file', async () => {
-  if (!mainWindow) return null;
-  const res = await dialog.showOpenDialog(mainWindow, {
-    title: 'Select cookies.txt',
-    filters: [{ name: 'Text files (*.txt)', extensions: ['txt'] }],
-    properties: ['openFile']
-  });
-  if (!res.canceled && res.filePaths && res.filePaths.length > 0) {
-    return res.filePaths[0];
-  }
-  return null;
-});
-
-ipcMain.handle('cookies:validate-file', (_event, filePath: string) => {
-  if (!filePath || !fs.existsSync(filePath)) {
-    return { valid: false, error: 'File not found' };
-  }
-  try {
-    const content = fs.readFileSync(filePath, 'utf-8');
-    const lines = content.split('\n').map((l) => l.trim()).filter((l) => l.length > 0);
-    const hasHeader = lines.some((l) => l.includes('# Netscape HTTP Cookie File'));
-    const hasValidFields = lines.some((l) => !l.startsWith('#') && l.split('\t').length >= 7);
-    if (hasHeader || hasValidFields) {
-      return { valid: true };
-    }
-    return { valid: false, error: 'Invalid Netscape cookie format' };
-  } catch {
-    return { valid: false, error: 'Could not read file' };
-  }
-});
-
+// Diagnostics Handler
 function detectJsRuntime() {
   const denoPath = getBinaryPath('deno');
   if (fs.existsSync(denoPath)) {
@@ -518,10 +464,6 @@ ipcMain.handle('diagnostics:get', () => {
         ...settings.downloads,
         defaultFolder: settings.downloads.defaultFolder ? '<redacted_path>' : ''
       },
-      cookies: {
-        browser: settings.cookies.browser,
-        file: settings.cookies.file ? '<redacted_cookie_path>' : null
-      },
       updates: settings.updates
     },
     timestamp: new Date().toISOString()
@@ -554,7 +496,6 @@ ipcMain.handle('youtube:fetch-info', async (_event, rawUrl: string) => {
 
   return new Promise((resolve, reject) => {
     const denoPath = getBinaryPath('deno');
-    const settings = settingsManager.getSettings();
     const args = [
       '-4',
       '--socket-timeout',
@@ -565,12 +506,6 @@ ipcMain.handle('youtube:fetch-info', async (_event, rawUrl: string) => {
     ];
     if (fs.existsSync(denoPath)) {
       args.push('--js-runtimes', `deno:${denoPath}`);
-    }
-
-    if (settings.cookies?.file && fs.existsSync(settings.cookies.file)) {
-      args.push('--cookies', settings.cookies.file);
-    } else if (settings.cookies?.browser && settings.cookies.browser !== 'none') {
-      args.push('--cookies-from-browser', settings.cookies.browser.toLowerCase());
     }
 
     args.push(cleanUrl);
@@ -636,6 +571,128 @@ ipcMain.handle('youtube:fetch-info', async (_event, rawUrl: string) => {
           resolve(info);
         } catch (e: any) {
           reject(new Error('Failed to parse video info from yt-dlp'));
+        }
+      }
+    );
+  });
+});
+
+ipcMain.handle('instagram:fetch-info', async (_event, rawUrl: string): Promise<InstagramMediaInfo> => {
+  if (!rawUrl || typeof rawUrl !== 'string') {
+    throw new Error('Please enter a valid Instagram Reel or post URL');
+  }
+
+  const cleanUrl = rawUrl.trim();
+  if (!isInstagramUrl(cleanUrl)) {
+    throw new Error('Please enter a valid Instagram link (instagram.com/reel/... or /p/...)');
+  }
+
+  const ytdlpPath = getBinaryPath('yt-dlp');
+  if (!fs.existsSync(ytdlpPath)) {
+    throw new Error('yt-dlp binary not found at ' + ytdlpPath);
+  }
+
+  return new Promise((resolveInfo, rejectInfo) => {
+    const denoPath = getBinaryPath('deno');
+    const args = [
+      '-4',
+      '--socket-timeout',
+      '15',
+      '--dump-json',
+      '--no-playlist',
+      '--no-warnings'
+    ];
+    if (fs.existsSync(denoPath)) {
+      args.push('--js-runtimes', `deno:${denoPath}`);
+    }
+
+    args.push(cleanUrl);
+
+    execFile(
+      ytdlpPath,
+      args,
+      {
+        maxBuffer: 15 * 1024 * 1024,
+        timeout: 60000,
+        env: { ...process.env, PYTHONIOENCODING: 'utf-8' }
+      },
+      (error, stdout, stderr) => {
+        if (error) {
+          console.error('[Main] instagram:fetch-info error:', error.message, stderr);
+          const lower = (stderr || error.message || '').toLowerCase();
+          if (error.killed || error.signal === 'SIGTERM') {
+            rejectInfo(new Error('Fetching took longer than 60 seconds and timed out. Check your internet connection.'));
+            return;
+          }
+          if (
+            lower.includes('login required') ||
+            lower.includes('empty media response') ||
+            lower.includes('sign in')
+          ) {
+            rejectInfo(
+              new Error('This Instagram Reel requires login or is private. Only public Reels are supported.')
+            );
+          } else if (lower.includes('private')) {
+            rejectInfo(new Error('This Instagram account or Reel is private.'));
+          } else if (lower.includes('rate-limit') || lower.includes('429') || lower.includes('too many requests')) {
+            rejectInfo(new Error('Instagram temporarily rate-limited requests (HTTP 429). Please wait a few minutes and retry.'));
+          } else if (lower.includes('does not exist') || lower.includes('unavailable') || lower.includes('404')) {
+            rejectInfo(new Error('This Instagram Reel is unavailable or has been removed.'));
+          } else if (lower.includes('getaddrinfo') || lower.includes('failed to resolve')) {
+            rejectInfo(new Error('Network error: Unable to connect to Instagram. Check your internet connection.'));
+          } else {
+            rejectInfo(new Error((stderr || error.message || 'Failed to fetch Instagram Reel').trim()));
+          }
+          return;
+        }
+
+        try {
+          const jsonLine = stdout.split(/\r?\n/).find((l) => l.trim().startsWith('{')) || stdout;
+          const data = JSON.parse(jsonLine);
+
+          const shortcode = data.id || extractInstagramShortcode(cleanUrl) || 'reel';
+          const rawUploader = data.uploader || data.channel || data.uploader_id || 'Instagram creator';
+          const rawHandle = data.uploader_id || (typeof data.channel === 'string' && !data.channel.includes(' ') ? data.channel : '');
+          const { resolutions, sizeByResolution } = extractShortSideResolutions(
+            data.formats,
+            data.width,
+            data.height
+          );
+          const isVertical = Boolean(
+            (data.width && data.height && data.height >= data.width) ||
+            isInstagramReelUrl(cleanUrl) ||
+            (data.aspect_ratio && data.aspect_ratio < 1)
+          );
+          const thumbnail =
+            data.thumbnail ||
+            (Array.isArray(data.thumbnails) && data.thumbnails.length > 0
+              ? data.thumbnails[data.thumbnails.length - 1].url
+              : '');
+
+          const info: InstagramMediaInfo = {
+            id: String(shortcode),
+            title: normalizeInstagramTitle(data.title, data.description, rawUploader, String(shortcode)),
+            caption: typeof data.description === 'string' ? data.description.trim() : undefined,
+            duration: Number(data.duration || 0),
+            durationFormatted: formatDuration(Number(data.duration || 0)),
+            uploader: String(rawUploader),
+            uploaderHandle: rawHandle ? String(rawHandle).replace(/^@/, '') : undefined,
+            thumbnail: String(thumbnail || ''),
+            previewUrl: pickInstagramPreviewUrl(data),
+            webpageUrl: data.webpage_url || cleanUrl,
+            viewCount: typeof data.view_count === 'number' ? data.view_count : undefined,
+            likeCount: typeof data.like_count === 'number' ? data.like_count : undefined,
+            uploadDate: data.upload_date || undefined,
+            width: typeof data.width === 'number' ? data.width : undefined,
+            height: typeof data.height === 'number' ? data.height : undefined,
+            isVertical,
+            isReel: isInstagramReelUrl(cleanUrl) || isVertical,
+            availableResolutions: resolutions,
+            sizeByResolution
+          };
+          resolveInfo(info);
+        } catch {
+          rejectInfo(new Error('Failed to parse Instagram Reel details from yt-dlp'));
         }
       }
     );

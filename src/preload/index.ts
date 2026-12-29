@@ -4,7 +4,8 @@ import {
   QueueGroup,
   QueueStatePayload,
   PlaylistInfo,
-  PlaylistDetectResult
+  PlaylistDetectResult,
+  InstagramMediaInfo
 } from '../shared/types';
 
 export * from '../shared/types';
@@ -49,6 +50,7 @@ export interface IElectronAPI {
   readClipboard: () => Promise<string>;
   writeClipboard: (text: string) => Promise<boolean>;
   fetchVideoInfo: (url: string) => Promise<VideoInfo>;
+  fetchInstagramInfo: (url: string) => Promise<InstagramMediaInfo>;
 
   // Queue methods
   addToQueue: (item: any) => Promise<QueueItem>;
@@ -98,9 +100,6 @@ export interface IElectronAPI {
   applyUpdate: (tool: string) => Promise<void>;
   cancelUpdate: (tool: string) => Promise<void>;
   onUpdatesState: (callback: (state: any) => void) => () => void;
-  checkBrowserCookies: (browser: string) => Promise<string>;
-  browseCookiesFile: () => Promise<string | null>;
-  validateCookiesFile: (filePath: string) => Promise<{ valid: boolean; error?: string }>;
   getDiagnostics: () => Promise<string>;
 }
 
@@ -111,6 +110,7 @@ const api: IElectronAPI = {
   readClipboard: () => ipcRenderer.invoke('clipboard:read'),
   writeClipboard: (text: string) => ipcRenderer.invoke('clipboard:write', text),
   fetchVideoInfo: (url: string) => ipcRenderer.invoke('youtube:fetch-info', url),
+  fetchInstagramInfo: (url: string) => ipcRenderer.invoke('instagram:fetch-info', url),
 
   addToQueue: (item) => ipcRenderer.invoke('queue:add', item),
   addGroupToQueue: (group, children) => ipcRenderer.invoke('queue:add-group', group, children),
@@ -173,9 +173,6 @@ const api: IElectronAPI = {
     ipcRenderer.on('updates:state', handler);
     return () => ipcRenderer.removeListener('updates:state', handler);
   },
-  checkBrowserCookies: (browser) => ipcRenderer.invoke('cookies:check-browser', browser),
-  browseCookiesFile: () => ipcRenderer.invoke('cookies:browse-file'),
-  validateCookiesFile: (filePath) => ipcRenderer.invoke('cookies:validate-file', filePath),
   getDiagnostics: () => ipcRenderer.invoke('diagnostics:get')
 };
 

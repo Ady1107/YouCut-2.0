@@ -81,7 +81,13 @@ export const UrlBar: React.FC<UrlBarProps> = ({
           data-testid="url-input"
           value={url}
           onChange={(e) => setUrl(e.target.value)}
-          placeholder={`Paste a ${platform} URL (video or Short)...`}
+          placeholder={
+            platform === 'Instagram'
+              ? 'Paste an Instagram Reel or video post URL...'
+              : platform === 'Facebook'
+                ? 'Paste a Facebook video or Reel URL...'
+                : `Paste a ${platform} URL (video or Short)...`
+          }
           className="flex-1 bg-transparent border-0 outline-none text-foreground font-sans text-[14px] sm:text-[15px] placeholder-foreground-muted min-w-0"
         />
         {url.trim().length > 0 && (

@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
@@ -8,6 +8,7 @@ import { sanitizeFilename, formatClipStamp } from '../src/shared/filename';
 import { resolveUniqueOutputPath } from '../src/main/download/filename';
 import { validateOutputWithFFprobe } from '../src/main/download/validator';
 import { historyStore } from '../src/main/download/history';
+import { queueManager } from '../src/main/download/queue';
 
 describe('Playlist URL Detection', () => {
   it('detects pure playlist URLs', () => {
@@ -193,6 +194,104 @@ describe('Hindi & Unicode Character Encoding (Part F)', () => {
     expect(dirFiles[0]).toContain('त्योहारों');
 
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+});
+
+describe('Queue Newest-First Ordering', () => {
+  it('places newly added items and playlist groups at the top of the queue order', () => {
+    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'youcut-queue-order-'));
+    const prevHome = process.env.YOUCUT_HOME;
+    process.env.YOUCUT_HOME = tmpHome;
+
+    const triggerSpy = vi.spyOn(queueManager as any, 'triggerNext').mockImplementation(() => {});
+    const persistSpy = vi.spyOn(queueManager as any, 'persistQueue').mockImplementation(() => {});
+    const prevItems = (queueManager as any).items;
+    const prevGroups = (queueManager as any).groups;
+    const prevOrder = (queueManager as any).order;
+
+    try {
+      (queueManager as any).items = [];
+      (queueManager as any).groups = [];
+      (queueManager as any).order = [];
+
+      const first = queueManager.addItem({
+        url: 'https://www.youtube.com/watch?v=old1',
+        title: 'Old Video',
+        outputDir: tmpHome,
+        isFullVideo: true,
+        durationSec: 60
+      } as any);
+
+      const second = queueManager.addItem({
+        url: 'https://www.youtube.com/watch?v=new2',
+        title: 'New Video',
+        outputDir: tmpHome,
+        isFullVideo: true,
+        durationSec: 60
+      } as any);
+
+      const grpId = 'grp-newest';
+      queueManager.addGroup(
+        {
+          id: grpId,
+          kind: 'playlist',
+          title: 'Newest Playlist',
+          channel: 'Test',
+          sourceUrl: 'https://www.youtube.com/playlist?list=PLtest',
+          thumbnailUrl: '',
+          childIds: ['child-1', 'child-2'],
+          options: { format: 'mp4', quality: '720p', mode: 'video' },
+          createdAt: Date.now()
+        },
+        [
+          {
+            id: 'child-1',
+            platform: 'youtube',
+            url: 'https://www.youtube.com/watch?v=c1',
+            title: 'Track 1',
+            thumbnailUrl: '',
+            durationSec: 30,
+            format: 'mp4',
+            quality: '720p',
+            mode: 'video',
+            clip: null,
+            outputDir: tmpHome,
+            status: 'waiting',
+            progress: { percent: 0, downloadedBytes: 0, totalBytes: 0, speedBps: 0, speed: '—', etaSec: 0, eta: '—' },
+            attempts: 0,
+            addedAt: Date.now()
+          },
+          {
+            id: 'child-2',
+            platform: 'youtube',
+            url: 'https://www.youtube.com/watch?v=c2',
+            title: 'Track 2',
+            thumbnailUrl: '',
+            durationSec: 30,
+            format: 'mp4',
+            quality: '720p',
+            mode: 'video',
+            clip: null,
+            outputDir: tmpHome,
+            status: 'waiting',
+            progress: { percent: 0, downloadedBytes: 0, totalBytes: 0, speedBps: 0, speed: '—', etaSec: 0, eta: '—' },
+            attempts: 0,
+            addedAt: Date.now()
+          }
+        ]
+      );
+
+      expect((queueManager as any).order).toEqual([grpId, second.id, first.id]);
+    } finally {
+      (queueManager as any).items = prevItems;
+      (queueManager as any).groups = prevGroups;
+      (queueManager as any).order = prevOrder;
+      triggerSpy.mockRestore();
+      persistSpy.mockRestore();
+      if (prevHome === undefined) delete process.env.YOUCUT_HOME;
+      else process.env.YOUCUT_HOME = prevHome;
+      fs.rmSync(tmpHome, { recursive: true, force: true });
+    }
   });
 });
 

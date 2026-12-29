@@ -112,12 +112,12 @@ class QueueManager {
     // Ensure all groups and standalone items are in order array
     for (const group of this.groups) {
       if (!this.order.includes(group.id)) {
-        this.order.push(group.id);
+        this.order.unshift(group.id);
       }
     }
     for (const item of this.items) {
       if (!item.groupId && !this.order.includes(item.id)) {
-        this.order.push(item.id);
+        this.order.unshift(item.id);
       }
     }
 
@@ -225,7 +225,7 @@ class QueueManager {
 
     this.items.push(fullItem);
     if (!this.order.includes(fullItem.id)) {
-      this.order.push(fullItem.id);
+      this.order.unshift(fullItem.id);
     }
 
     this.persistQueue();
@@ -243,7 +243,7 @@ class QueueManager {
       this.items.push(child);
     }
     if (!this.order.includes(group.id)) {
-      this.order.push(group.id);
+      this.order.unshift(group.id);
     }
 
     this.persistQueue();

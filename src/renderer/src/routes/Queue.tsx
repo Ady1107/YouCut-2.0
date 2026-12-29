@@ -185,13 +185,13 @@ export const QueueRoute: React.FC = () => {
       }
     }
 
-    // Append any newly added groups or standalone items not yet in order
+    // Prepend any newly added groups or standalone items not yet in order
     for (const g of groupMap.values()) {
       const childItems = items.filter((i) => i.groupId === g.id);
-      cards.push({ type: 'group', group: g, children: childItems });
+      cards.unshift({ type: 'group', group: g, children: childItems });
     }
     for (const i of standaloneItemMap.values()) {
-      cards.push({ type: 'item', item: i });
+      cards.unshift({ type: 'item', item: i });
     }
 
     return cards;

@@ -226,40 +226,94 @@ class UpdatesManager {
     return this.getState();
   }
 
+  public evaluateYouCutRelease(
+    data: any,
+    currentVersion: string
+  ): {
+    status: 'available' | 'upToDate';
+    targetVersion: string;
+    downloadUrl: string;
+    releaseNotes: string;
+    newBuildDate: string;
+    newBuildSize: string;
+  } {
+    const rawTag = (data?.tag_name || '').trim();
+    const latestTag = rawTag.replace(/^v/i, '');
+    if (latestTag && this.isNewerSemver(latestTag, currentVersion)) {
+      const exeAsset = Array.isArray(data?.assets)
+        ? data.assets.find((a: any) => typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.exe'))
+        : null;
+      return {
+        status: 'available',
+        targetVersion: `v${latestTag}`,
+        downloadUrl: data?.html_url || `https://github.com/Ady1107/YouCut-2.0/releases/tag/${rawTag}`,
+        releaseNotes: typeof data?.body === 'string' ? data.body : '',
+        newBuildDate: typeof data?.published_at === 'string' ? data.published_at.slice(0, 10) : '',
+        newBuildSize: exeAsset?.size ? `${Math.round(exeAsset.size / 1_000_000)} MB` : ''
+      };
+    }
+    return {
+      status: 'upToDate',
+      targetVersion: '',
+      downloadUrl: '',
+      releaseNotes: '',
+      newBuildDate: '',
+      newBuildSize: ''
+    };
+  }
+
   private async checkYouCutUpdate(): Promise<void> {
+    const checkedLabel = 'Checked today, ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     try {
       const res = await fetch('https://api.github.com/repos/Ady1107/YouCut-2.0/releases/latest', {
-        headers: { 'User-Agent': 'YouCut-2.0-App' }
+        headers: {
+          'User-Agent': 'YouCut-2.0-App',
+          Accept: 'application/vnd.github+json'
+        },
+        signal: AbortSignal.timeout(10000)
       });
-      if (!res.ok) {
-        // No published release (404) or transient error: never show a fake update
+      if (res.status === 404) {
+        // No published release yet: never show a fake update
         this.state.tools.youcut.status = 'upToDate';
         this.state.tools.youcut.targetVersion = '';
         this.state.tools.youcut.downloadUrl = '';
-        this.state.tools.youcut.checkedAt = 'Checked today, ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        this.state.tools.youcut.releaseNotes = '';
+        this.state.tools.youcut.newBuildDate = '';
+        this.state.tools.youcut.newBuildSize = '';
+        this.state.tools.youcut.checkedAt = `No release published · ${checkedLabel}`;
+        this.broadcastState();
+        return;
+      }
+      if (!res.ok) {
+        this.state.tools.youcut.status = 'upToDate';
+        this.state.tools.youcut.targetVersion = '';
+        this.state.tools.youcut.downloadUrl = '';
+        this.state.tools.youcut.releaseNotes = '';
+        this.state.tools.youcut.newBuildDate = '';
+        this.state.tools.youcut.newBuildSize = '';
+        this.state.tools.youcut.checkedAt = `GitHub HTTP ${res.status} · ${checkedLabel}`;
         this.broadcastState();
         return;
       }
       const data: any = await res.json();
-      const latestTag = (data.tag_name || '').replace(/^v/, '');
       const currentVersion = app?.getVersion ? app.getVersion() : '2.0.0';
+      const evaluated = this.evaluateYouCutRelease(data, currentVersion);
 
-      if (latestTag && this.isNewerSemver(latestTag, currentVersion)) {
-        this.state.tools.youcut.status = 'available';
-        this.state.tools.youcut.targetVersion = `v${latestTag}`;
-        this.state.tools.youcut.downloadUrl = data.html_url;
-        this.state.tools.youcut.releaseNotes = data.body || '';
-      } else {
-        this.state.tools.youcut.status = 'upToDate';
-        this.state.tools.youcut.targetVersion = '';
-        this.state.tools.youcut.downloadUrl = '';
-      }
-      this.state.tools.youcut.checkedAt = 'Checked today, ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      this.state.tools.youcut.status = evaluated.status;
+      this.state.tools.youcut.targetVersion = evaluated.targetVersion;
+      this.state.tools.youcut.downloadUrl = evaluated.downloadUrl;
+      this.state.tools.youcut.releaseNotes = evaluated.releaseNotes;
+      this.state.tools.youcut.newBuildDate = evaluated.newBuildDate;
+      this.state.tools.youcut.newBuildSize = evaluated.newBuildSize;
+      this.state.tools.youcut.checkedAt = checkedLabel;
     } catch {
       this.state.tools.youcut.status = 'upToDate';
       this.state.tools.youcut.targetVersion = '';
       this.state.tools.youcut.downloadUrl = '';
-      this.state.tools.youcut.checkedAt = 'Checked today, ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      this.state.tools.youcut.releaseNotes = '';
+      this.state.tools.youcut.newBuildDate = '';
+      this.state.tools.youcut.newBuildSize = '';
+      this.state.tools.youcut.checkedAt = `Could not reach GitHub · ${checkedLabel}`;
     }
     this.broadcastState();
   }
@@ -679,9 +733,11 @@ class UpdatesManager {
     this.broadcastState();
   }
 
-  private isNewerSemver(latest: string, current: string): boolean {
-    const l = latest.split('.').map((n) => parseInt(n, 10) || 0);
-    const c = current.split('.').map((n) => parseInt(n, 10) || 0);
+  public isNewerSemver(latest: string, current: string): boolean {
+    const cleanLatest = (latest || '').replace(/^v/i, '').split('-')[0];
+    const cleanCurrent = (current || '').replace(/^v/i, '').split('-')[0];
+    const l = cleanLatest.split('.').map((n) => parseInt(n, 10) || 0);
+    const c = cleanCurrent.split('.').map((n) => parseInt(n, 10) || 0);
     for (let i = 0; i < 3; i++) {
       if ((l[i] || 0) > (c[i] || 0)) return true;
       if ((l[i] || 0) < (c[i] || 0)) return false;

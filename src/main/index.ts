@@ -499,6 +499,22 @@ app.whenReady().then(() => {
 
   createWindow();
 
+  // Check GitHub for updates after startup when enabled in Settings
+  if (!process.env.VITEST && process.env.PLAYWRIGHT_TEST !== '1') {
+    setTimeout(() => {
+      const upd = settingsManager.getSettings().updates;
+      if (upd?.app?.checkOnStartup) {
+        updatesManager.checkUpdates('youcut').catch(() => {});
+      }
+      if (upd?.ytdlp?.autoUpdate) {
+        updatesManager.checkUpdates('ytdlp').catch(() => {});
+      }
+      if (upd?.ffmpeg?.autoUpdate) {
+        updatesManager.checkUpdates('ffmpeg').catch(() => {});
+      }
+    }, 3500);
+  }
+
   app.on('activate', function () {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });

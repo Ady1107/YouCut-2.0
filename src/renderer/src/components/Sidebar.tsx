@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigation } from '../context/NavigationContext';
 import { useQueue } from '../context/QueueContext';
 import { RouteId } from '../types/routes';
@@ -17,12 +17,25 @@ import { StatusPill } from './Badge';
 export const Sidebar: React.FC = () => {
   const { currentRoute, navigate, status } = useNavigation();
   const { allUnfinishedCount } = useQueue();
+  const [hasAppUpdate, setHasAppUpdate] = useState(false);
+
+  useEffect(() => {
+    const sync = (st: any) => {
+      setHasAppUpdate(st?.tools?.youcut?.status === 'available');
+    };
+    window.api?.getUpdatesState?.().then(sync).catch(() => {});
+    const unsub = window.api?.onUpdatesState?.(sync);
+    return () => {
+      if (typeof unsub === 'function') unsub();
+    };
+  }, []);
 
   interface NavItem {
     id: RouteId;
     label: string;
     icon: React.ComponentType<{ size?: number; className?: string; strokeWidth?: number }>;
     badge?: number;
+    dot?: boolean;
   }
 
   const primaryItems: NavItem[] = [
@@ -38,7 +51,7 @@ export const Sidebar: React.FC = () => {
   const secondaryItems: NavItem[] = [
     { id: 'queue', label: 'Queue', icon: QueueIcon, badge: allUnfinishedCount },
     { id: 'history', label: 'History', icon: HistoryIcon },
-    { id: 'settings', label: 'Settings', icon: SettingsIcon }
+    { id: 'settings', label: 'Settings', icon: SettingsIcon, dot: hasAppUpdate }
   ];
 
   const renderNavButton = (item: NavItem) => {
@@ -67,6 +80,13 @@ export const Sidebar: React.FC = () => {
           <span className="px-2 py-0.5 rounded-full bg-accent text-[#1A0805] text-[11px] font-bold">
             {item.badge}
           </span>
+        )}
+        {item.dot && (
+          <span
+            className="w-2 h-2 rounded-full bg-accent flex-none"
+            title="Update available"
+            aria-label="Update available"
+          />
         )}
       </button>
     );

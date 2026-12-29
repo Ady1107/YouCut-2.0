@@ -49,6 +49,7 @@ export const SettingsRoute: React.FC = () => {
   // Updates global state
   const [isCheckingAll, setIsCheckingAll] = useState<boolean>(false);
   const [lastCheckedText, setLastCheckedText] = useState<string>(isFixture ? 'Last checked today, 14:02' : 'Not checked yet');
+  const [showYouCutNotes, setShowYouCutNotes] = useState<boolean>(false);
 
   // Subscribe to real updates state
   useEffect(() => {
@@ -322,9 +323,12 @@ export const SettingsRoute: React.FC = () => {
               const version = youcut?.version || '2.0.0';
               const checkedAt = youcut?.checkedAt || (isFixture ? 'Checked today, 14:02' : 'Not checked yet');
               const targetVer = youcut?.targetVersion || '';
+              const releaseNotes = youcut?.releaseNotes || '';
+              const publishedDate = youcut?.newBuildDate || '';
+              const buildSize = youcut?.newBuildSize || '';
 
               return (
-                <div id="update-card-youcut" className="w-full h-[288px] rounded-[20px] p-5 border border-border bg-card flex flex-col justify-between box-border shadow-sm">
+                <div id="update-card-youcut" className="w-full min-h-[288px] rounded-[20px] p-5 border border-border bg-card flex flex-col justify-between box-border shadow-sm">
                   <div>
                     {/* Header Row */}
                     <div className="flex items-start justify-between gap-2">
@@ -341,8 +345,8 @@ export const SettingsRoute: React.FC = () => {
                       </div>
                       {/* Status Badge */}
                       {status === 'available' ? (
-                        <div className="h-6 px-2.5 rounded-full bg-[#2B2212] flex items-center gap-1.5 text-[12px] font-medium text-[#D7A344] whitespace-nowrap shrink-0">
-                          <span className="w-1.5 h-1.5 rounded-full bg-[#D7A344]" />
+                        <div className="h-6 px-2.5 rounded-full bg-status-warningTint flex items-center gap-1.5 text-[12px] font-medium text-status-warning whitespace-nowrap shrink-0">
+                          <span className="w-1.5 h-1.5 rounded-full bg-status-warning" />
                           <span>Update available</span>
                         </div>
                       ) : status === 'checking' ? (
@@ -362,8 +366,31 @@ export const SettingsRoute: React.FC = () => {
 
                     {/* Middle State */}
                     {status === 'available' ? (
-                      <div className="mt-5 flex items-center justify-between text-[13px]">
-                        <span className="text-foreground font-medium">New version {targetVer} available</span>
+                      <div className="mt-5 flex flex-col gap-1.5">
+                        <div className="flex items-center justify-between gap-2 text-[13px]">
+                          <span className="text-foreground font-medium truncate">
+                            New version {targetVer}{buildSize ? ` · ≈ ${buildSize}` : ''}
+                          </span>
+                          {releaseNotes && (
+                            <button
+                              type="button"
+                              onClick={() => setShowYouCutNotes((prev) => !prev)}
+                              className="text-accent-tintText text-[12px] font-medium hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              {showYouCutNotes ? 'Hide notes' : "What's new"}
+                            </button>
+                          )}
+                        </div>
+                        {publishedDate && (
+                          <div className="text-[11.5px] text-foreground-muted">
+                            Released {publishedDate} · opens GitHub release
+                          </div>
+                        )}
+                        {showYouCutNotes && releaseNotes && (
+                          <div className="mt-1 p-2.5 rounded-[10px] bg-inset border border-border text-[11.5px] text-foreground-muted whitespace-pre-wrap max-h-24 overflow-y-auto leading-relaxed">
+                            {releaseNotes}
+                          </div>
+                        )}
                       </div>
                     ) : status === 'checking' ? (
                       <div className="mt-5 flex items-center gap-2 text-[13px] text-foreground-muted">
@@ -414,7 +441,11 @@ export const SettingsRoute: React.FC = () => {
                     {status === 'available' ? (
                       <button
                         type="button"
-                        onClick={() => window.api?.applyUpdate?.('youcut')}
+                        onClick={() => {
+                          window.api?.applyUpdate?.('youcut');
+                          showToast(`Opening YouCut ${targetVer || 'latest'} release on GitHub...`, 'info');
+                        }}
+                        title={`Open YouCut ${targetVer || 'latest'} release page on GitHub`}
                         className="w-full h-11 rounded-[12px] bg-accent text-onAccent text-sm font-semibold flex items-center justify-center gap-2 hover:brightness-105 active:scale-98 transition-all shadow-sm cursor-pointer"
                       >
                         <DownloadIcon size={17} strokeWidth={2.4} />

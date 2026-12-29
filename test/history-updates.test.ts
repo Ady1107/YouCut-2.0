@@ -131,4 +131,35 @@ describe('Updates Manager Real State Inspection', () => {
       )
     ).toBe(true);
   });
+
+  it('compares YouCut semver tags and evaluates GitHub release payloads accurately', () => {
+    expect(updatesManager.isNewerSemver('v2.0.1', '2.0.0')).toBe(true);
+    expect(updatesManager.isNewerSemver('2.1.0', '2.0.9')).toBe(true);
+    expect(updatesManager.isNewerSemver('v2.0.0', '2.0.0')).toBe(false);
+    expect(updatesManager.isNewerSemver('v1.9.9', '2.0.0')).toBe(false);
+
+    const newer = updatesManager.evaluateYouCutRelease(
+      {
+        tag_name: 'v2.0.1',
+        html_url: 'https://github.com/Ady1107/YouCut-2.0/releases/tag/v2.0.1',
+        published_at: '2026-12-29T15:00:00Z',
+        body: 'Test release notes',
+        assets: []
+      },
+      '2.0.0'
+    );
+    expect(newer.status).toBe('available');
+    expect(newer.targetVersion).toBe('v2.0.1');
+    expect(newer.releaseNotes).toBe('Test release notes');
+    expect(newer.newBuildDate).toBe('2026-12-29');
+    expect(newer.downloadUrl).toBe('https://github.com/Ady1107/YouCut-2.0/releases/tag/v2.0.1');
+
+    const same = updatesManager.evaluateYouCutRelease(
+      { tag_name: 'v2.0.1', html_url: 'https://example.com', body: 'old' },
+      '2.0.1'
+    );
+    expect(same.status).toBe('upToDate');
+    expect(same.targetVersion).toBe('');
+    expect(same.downloadUrl).toBe('');
+  });
 });

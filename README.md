@@ -14,22 +14,48 @@
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind-3.4.15-38B2AC?logo=tailwind-css&logoColor=white)](https://tailwindcss.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
+<br />
+
+[![Download YouCut v2.0 for Windows (x64)](https://img.shields.io/badge/Download_for_Windows_x64-YouCut--Setup--2.0.0.exe-FF5B4A?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Ady1107/YouCut-2.0/releases/download/v2.0.0/YouCut-Setup-2.0.0.exe)
+
+**[All Releases](https://github.com/Ady1107/YouCut-2.0/releases/latest)** · `Windows 10/11 (x64)` · `189 MB` · `No Node, Python, FFmpeg, or Deno required`
+
 </div>
 
 ---
 
 ## 📖 Table of Contents
-1. [Overview](#-overview)
-2. [Key Features](#-key-features)
-3. [Technology Stack](#-technology-stack)
-4. [Project Structure](#-project-structure)
-5. [Installation & Setup Guide](#-installation--setup-guide)
+1. [Download (Windows Installer)](#-download-windows-installer)
+2. [Overview](#-overview)
+3. [Key Features](#-key-features)
+4. [Technology Stack](#-technology-stack)
+5. [Project Structure](#-project-structure)
+6. [Developer Setup Guide](#-installation--setup-guide)
    - [Prerequisites](#prerequisites)
    - [Step-by-Step Installation](#step-by-step-installation)
    - [Troubleshooting Windows PowerShell](#troubleshooting-windows-powershell)
-6. [Available Scripts](#-available-scripts)
-7. [Implementation Progress & Roadmap](#-implementation-progress--roadmap)
-8. [Maintenance & Documentation Protocol](#-maintenance--documentation-protocol)
+7. [Available Scripts](#-available-scripts)
+8. [Implementation Progress & Roadmap](#-implementation-progress--roadmap)
+9. [Maintenance & Documentation Protocol](#-maintenance--documentation-protocol)
+
+---
+
+## ⬇️ Download (Windows Installer)
+
+Download and run the standalone Windows installer — **no Node.js, Python, FFmpeg, or Deno setup required**. All media engines (`yt-dlp`, `ffmpeg`, `ffprobe`, and `deno`) are bundled inside the installer.
+
+| File | Platform | Size | SHA-256 |
+| :--- | :--- | :---: | :--- |
+| **[YouCut-Setup-2.0.0.exe](https://github.com/Ady1107/YouCut-2.0/releases/download/v2.0.0/YouCut-Setup-2.0.0.exe)** | Windows 10/11 (x64) | `189.01 MB` | `876E26AD81AB770412FA4A4AEE86B9DFBE2D1F607A5AA44419F59716FB724C5B` |
+
+- **Per-user install** (no administrator rights needed) and lets you choose the install folder.
+- Creates Desktop & Start Menu shortcuts and includes a standard uninstaller.
+- User data (`%APPDATA%\YouCut2`) is preserved across upgrades and uninstall.
+- **Verify download checksum (PowerShell)**:
+  ```powershell
+  Get-FileHash .\YouCut-Setup-2.0.0.exe -Algorithm SHA256
+  ```
+- **Unsigned build notice**: This release is currently **not code-signed**, so Windows SmartScreen or Smart App Control may warn or block execution on some PCs. Check the SHA-256 hash above matches before running.
 
 ---
 
@@ -258,6 +284,7 @@ npm run dev
 | :--- | :--- |
 | `npm run dev` | Starts Electron and Vite in development mode with live HMR |
 | `npm run build` | Runs TypeScript typechecking and compiles production bundles |
+| `npm run dist` | Prepares icons, builds the app, and packages `dist/YouCut-Setup-<version>.exe` (NSIS x64) |
 | `npm run fetch-binaries` | Automated download and extraction of `yt-dlp`, `ffmpeg`, and `ffprobe` |
 | `npm run typecheck` | Typechecks both Node (main/preload) and Web (renderer) codebases |
 | `npm run format` | Formats the codebase using Prettier |

@@ -52,7 +52,7 @@ export function classifyErrorFromStderr(rawStderr: string, attempts = 1): Classi
     };
   }
 
-  // 3b. Instagram login / empty media response
+  // 3b. Instagram / Facebook login or empty media response
   if (
     text.includes('login required') ||
     text.includes('empty media response') ||
@@ -63,6 +63,18 @@ export function classifyErrorFromStderr(rawStderr: string, attempts = 1): Classi
       type: 'login',
       message: 'Login required by Instagram · Only public Reels supported',
       suggestedAction: 'This Reel requires sign-in on Instagram or is temporarily rate-limited',
+      isRateLimit: false,
+      stderrTail
+    };
+  }
+  if (
+    (text.includes('facebook') || text.includes('fb.watch')) &&
+    (text.includes('sign in') || text.includes('must log in') || text.includes('cannot parse data') || text.includes('registered users'))
+  ) {
+    return {
+      type: 'login',
+      message: 'Login required by Facebook · Only public videos & Reels supported',
+      suggestedAction: 'Verify the Facebook video or Reel is publicly accessible without login',
       isRateLimit: false,
       stderrTail
     };

@@ -118,6 +118,27 @@ export interface InstagramMediaInfo {
   sizeByResolution: Record<string, number>;
 }
 
+export interface FacebookMediaInfo {
+  id: string;
+  title: string;
+  caption?: string;
+  duration: number;
+  durationFormatted: string;
+  uploader: string;
+  thumbnail: string;
+  previewUrl?: string;
+  webpageUrl: string;
+  viewCount?: number;
+  likeCount?: number;
+  uploadDate?: string;
+  width?: number;
+  height?: number;
+  isVertical: boolean;
+  isReel: boolean;
+  availableResolutions: string[];
+  sizeByResolution: Record<string, number>;
+}
+
 export interface QueueStatePayload {
   items: QueueItem[];
   groups: QueueGroup[];

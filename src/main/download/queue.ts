@@ -20,6 +20,7 @@ import { detectPlaylistUrl, getPlaylistArchiveFilePath } from './playlist';
 import { resolveUniqueOutputPath } from './filename';
 import { buildFormatArgs } from './formatSelector';
 import { parseFfmpegStatsLine } from './progressParser';
+import { ensureWhatsAppCompatibleMp4 } from './whatsappCompat';
 import { formatSpeed, formatEta } from '../../shared/format';
 
 interface ItemSpeedState {
@@ -1095,6 +1096,36 @@ class QueueManager {
       this.itemDisableIpv4Fallback.delete(item.id);
       this.itemClientFallback.delete(item.id);
       return;
+    }
+
+    // Ensure Instagram & Facebook MP4 downloads are universally playable on WhatsApp (H.264 + AAC-LC + faststart)
+    if (
+      !isAudioOnly &&
+      (item.platform === 'instagram' || item.platform === 'facebook') &&
+      item.format.toLowerCase() === 'mp4' &&
+      !(stdout && stdout.includes('has already been downloaded')) &&
+      fs.existsSync(outputFilePath)
+    ) {
+      const preStats = fs.statSync(outputFilePath);
+      const isFreshFile = !(typeof jobStartedAtMs === 'number' && jobStartedAtMs > 0) ||
+        (preStats.mtimeMs || preStats.birthtimeMs || 0) >= jobStartedAtMs - 2000;
+      if (isFreshFile && preStats.size > 0) {
+        item.phase = 'Optimizing for playback';
+        this.broadcastState();
+        const compat = await ensureWhatsAppCompatibleMp4(outputFilePath, {
+          onSpawnPid: (pid) => registerChildPid(pid),
+          onExitPid: (pid) => unregisterChildPid(pid)
+        });
+        if (compat.changed) {
+          console.log(
+            `[Queue] Normalized "${item.title}" for WhatsApp compatibility (${compat.reasons.join(', ')})`
+          );
+        } else if (compat.error) {
+          console.warn(`[Queue] WhatsApp compatibility check skipped for "${item.title}": ${compat.error}`);
+        }
+        item.phase = 'Validating';
+        this.broadcastState();
+      }
     }
 
     // A2 & Correction 1: ffprobe and metadata validation

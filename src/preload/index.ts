@@ -5,7 +5,8 @@ import {
   QueueStatePayload,
   PlaylistInfo,
   PlaylistDetectResult,
-  InstagramMediaInfo
+  InstagramMediaInfo,
+  FacebookMediaInfo
 } from '../shared/types';
 
 export * from '../shared/types';
@@ -51,6 +52,7 @@ export interface IElectronAPI {
   writeClipboard: (text: string) => Promise<boolean>;
   fetchVideoInfo: (url: string) => Promise<VideoInfo>;
   fetchInstagramInfo: (url: string) => Promise<InstagramMediaInfo>;
+  fetchFacebookInfo: (url: string) => Promise<FacebookMediaInfo>;
 
   // Queue methods
   addToQueue: (item: any) => Promise<QueueItem>;
@@ -111,6 +113,7 @@ const api: IElectronAPI = {
   writeClipboard: (text: string) => ipcRenderer.invoke('clipboard:write', text),
   fetchVideoInfo: (url: string) => ipcRenderer.invoke('youtube:fetch-info', url),
   fetchInstagramInfo: (url: string) => ipcRenderer.invoke('instagram:fetch-info', url),
+  fetchFacebookInfo: (url: string) => ipcRenderer.invoke('facebook:fetch-info', url),
 
   addToQueue: (item) => ipcRenderer.invoke('queue:add', item),
   addGroupToQueue: (group, children) => ipcRenderer.invoke('queue:add-group', group, children),

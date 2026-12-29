@@ -17,7 +17,15 @@ import {
   extractShortSideResolutions,
   pickInstagramPreviewUrl
 } from '../shared/instagram';
-import type { InstagramMediaInfo } from '../shared/types';
+import {
+  isFacebookUrl,
+  isFacebookReelUrl,
+  extractFacebookVideoId,
+  normalizeFacebookTitle,
+  extractFacebookResolutions,
+  pickFacebookPreviewUrl
+} from '../shared/facebook';
+import type { InstagramMediaInfo, FacebookMediaInfo } from '../shared/types';
 
 const isDev = Boolean(!app?.isPackaged);
 
@@ -693,6 +701,132 @@ ipcMain.handle('instagram:fetch-info', async (_event, rawUrl: string): Promise<I
           resolveInfo(info);
         } catch {
           rejectInfo(new Error('Failed to parse Instagram Reel details from yt-dlp'));
+        }
+      }
+    );
+  });
+});
+
+ipcMain.handle('facebook:fetch-info', async (_event, rawUrl: string): Promise<FacebookMediaInfo> => {
+  if (!rawUrl || typeof rawUrl !== 'string') {
+    throw new Error('Please enter a valid Facebook video or Reel URL');
+  }
+
+  const cleanUrl = rawUrl.trim();
+  if (!isFacebookUrl(cleanUrl)) {
+    throw new Error('Please enter a valid Facebook link (facebook.com/watch, /reel/, /videos/, or fb.watch)');
+  }
+
+  const ytdlpPath = getBinaryPath('yt-dlp');
+  if (!fs.existsSync(ytdlpPath)) {
+    throw new Error('yt-dlp binary not found at ' + ytdlpPath);
+  }
+
+  return new Promise((resolveInfo, rejectInfo) => {
+    const denoPath = getBinaryPath('deno');
+    const args = [
+      '-4',
+      '--socket-timeout',
+      '15',
+      '--dump-json',
+      '--no-playlist',
+      '--no-warnings'
+    ];
+    if (fs.existsSync(denoPath)) {
+      args.push('--js-runtimes', `deno:${denoPath}`);
+    }
+
+    args.push(cleanUrl);
+
+    execFile(
+      ytdlpPath,
+      args,
+      {
+        maxBuffer: 15 * 1024 * 1024,
+        timeout: 60000,
+        env: { ...process.env, PYTHONIOENCODING: 'utf-8' }
+      },
+      (error, stdout, stderr) => {
+        if (error) {
+          console.error('[Main] facebook:fetch-info error:', error.message, stderr);
+          const lower = (stderr || error.message || '').toLowerCase();
+          if (error.killed || error.signal === 'SIGTERM') {
+            rejectInfo(new Error('Fetching took longer than 60 seconds and timed out. Check your internet connection.'));
+            return;
+          }
+          if (
+            lower.includes('login required') ||
+            lower.includes('must log in') ||
+            lower.includes('registered users') ||
+            lower.includes('sign in')
+          ) {
+            rejectInfo(
+              new Error('This Facebook video requires login or is private. Only public videos and Reels are supported.')
+            );
+          } else if (lower.includes('private')) {
+            rejectInfo(new Error('This Facebook video or Reel is private.'));
+          } else if (lower.includes('rate-limit') || lower.includes('429') || lower.includes('too many requests')) {
+            rejectInfo(new Error('Facebook temporarily rate-limited requests (HTTP 429). Please wait a few minutes and retry.'));
+          } else if (
+            lower.includes('cannot parse data') ||
+            lower.includes('unsupported url')
+          ) {
+            rejectInfo(new Error('Could not parse this Facebook link. Make sure it points to a public video or Reel.'));
+          } else if (lower.includes('does not exist') || lower.includes('unavailable') || lower.includes('404')) {
+            rejectInfo(new Error('This Facebook video is unavailable or has been removed.'));
+          } else if (lower.includes('getaddrinfo') || lower.includes('failed to resolve')) {
+            rejectInfo(new Error('Network error: Unable to connect to Facebook. Check your internet connection.'));
+          } else {
+            rejectInfo(new Error((stderr || error.message || 'Failed to fetch Facebook video').trim()));
+          }
+          return;
+        }
+
+        try {
+          const jsonLine = stdout.split(/\r?\n/).find((l) => l.trim().startsWith('{')) || stdout;
+          const data = JSON.parse(jsonLine);
+
+          const videoId = data.id || extractFacebookVideoId(cleanUrl) || 'video';
+          const rawUploader = data.uploader || data.channel || 'Facebook creator';
+          const { resolutions, sizeByResolution } = extractFacebookResolutions(
+            data.formats,
+            data.width,
+            data.height
+          );
+          const isVertical = Boolean(
+            (data.width && data.height && data.height > data.width) ||
+            isFacebookReelUrl(cleanUrl) ||
+            (data.aspect_ratio && data.aspect_ratio < 1)
+          );
+          const thumbnail =
+            data.thumbnail ||
+            (Array.isArray(data.thumbnails) && data.thumbnails.length > 0
+              ? data.thumbnails[data.thumbnails.length - 1].url
+              : '');
+
+          const info: FacebookMediaInfo = {
+            id: String(videoId),
+            title: normalizeFacebookTitle(data.title, data.description, rawUploader, String(videoId)),
+            caption: typeof data.description === 'string' ? data.description.trim() : undefined,
+            duration: Number(data.duration || 0),
+            durationFormatted: formatDuration(Number(data.duration || 0)),
+            uploader: String(rawUploader),
+            thumbnail: String(thumbnail || ''),
+            previewUrl: pickFacebookPreviewUrl(data),
+            webpageUrl: data.webpage_url || cleanUrl,
+            viewCount: typeof data.view_count === 'number' ? data.view_count : undefined,
+            likeCount: typeof data.like_count === 'number' ? data.like_count : undefined,
+            uploadDate: data.upload_date || undefined,
+            width: typeof data.width === 'number' ? data.width : undefined,
+            height: typeof data.height === 'number' ? data.height : undefined,
+            isVertical,
+            isReel: isFacebookReelUrl(cleanUrl) || isVertical,
+            availableResolutions: resolutions,
+            sizeByResolution
+          };
+          resolveInfo(info);
+        } catch {
+          rejectInfo(new Error('Failed to parse Facebook video details from yt-dlp'));
         }
       }
     );

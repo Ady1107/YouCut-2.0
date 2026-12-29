@@ -43,6 +43,9 @@
     - Added **Copy video link** icon button (`LinkIcon` → green `CheckIcon` + toast via `writeClipboardText`) to both standalone History video cards and playlist/shorts child video rows.
     - Fixed `src/main/config/updates.ts` so clicking `Update now` in dev mode runs the full internal streaming download + PE `MZ` + byte-size + SHA-256 verification and silently installs (`/S`) into `%LOCALAPPDATA%\Programs\YouCut\YouCut.exe` with `exit $exitCode` propagation instead of showing a dead-end dev-mode error loop; packaged mode continues wait-for-PID + silent install + relaunch.
     - Built `dist/YouCut-Setup-2.4.0.exe` (`198,364,786` B / `189.18 MB`, SHA-256 `9D4DC58C6EBE6B12D141AE71DD4E9A72E2CEDE67EB0328C6E3E8CA7C24F94AB5`, unsigned), `60/60` Vitest tests passing.
+  - **Release `v2.4.1` (`feat/windows-installer`) — Settings Signature Footer**:
+    - Added subtle, theme-aware `"Made with ❤️ by SHUBH"` footer pill at the bottom of `src/renderer/src/routes/Settings.tsx` (fading hairline divider, Space Grotesk tracked `SHUBH`, reduced-motion-safe hover heart pulse).
+    - Built `dist/YouCut-Setup-2.4.1.exe` (`198,365,698` B / `189.18 MB`, SHA-256 `0EA4ABA578FE7D014743D41570161DE9BEF165E81BD654CD3B25D045405E2CCC`, unsigned), `60/60` Vitest tests passing.
   - **YouTube Player Auto-Pause on Tab Switch**:
     - Added a `useEffect` in `src/renderer/src/routes/YouTube.tsx` that immediately clears `isSelectionPlayingRef`, sets `isPlaying(false)`, and sends `pauseVideo` via `postMessage` to the embedded YouTube iframe whenever `currentRoute !== 'youtube'` or `activeSubTab !== 'video'`.
   - **Home Tab Live Recent Downloads & Token Overhaul**:

@@ -1172,6 +1172,25 @@ export const SettingsRoute: React.FC = () => {
             </div>
           </div>
         </div>
+
+        {/* Subtle Creator Signature */}
+        <footer className="flex flex-col items-center justify-center gap-2 pt-3 pb-1 select-none">
+          <div className="w-20 h-px bg-gradient-to-r from-transparent via-border-strong to-transparent" />
+          <div className="group inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-transparent hover:border-border hover:bg-card/80 transition-all duration-200 text-[11px] text-foreground-muted tracking-wide">
+            <span>Made with</span>
+            <span
+              role="img"
+              aria-label="love"
+              className="inline-block text-[11.5px] leading-none transition-transform duration-200 group-hover:scale-125 motion-safe:group-hover:animate-pulse"
+            >
+              ❤️
+            </span>
+            <span>by</span>
+            <span className="font-display font-bold tracking-[0.16em] text-accent-tintText">
+              SHUBH
+            </span>
+          </div>
+        </footer>
       </div>
     </div>
   );

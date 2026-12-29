@@ -16,7 +16,7 @@
 
 <br />
 
-[![Download YouCut v2.4.0 for Windows (x64)](https://img.shields.io/badge/Download_for_Windows_x64-YouCut--Setup--2.4.0.exe-FF5B4A?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Ady1107/YouCut-2.0/releases/download/v2.4.0/YouCut-Setup-2.4.0.exe)
+[![Download YouCut v2.4.1 for Windows (x64)](https://img.shields.io/badge/Download_for_Windows_x64-YouCut--Setup--2.4.1.exe-FF5B4A?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Ady1107/YouCut-2.0/releases/download/v2.4.1/YouCut-Setup-2.4.1.exe)
 
 **[All Releases](https://github.com/Ady1107/YouCut-2.0/releases/latest)** · `Windows 10/11 (x64)` · `189 MB` · `No Node, Python, FFmpeg, or Deno required`
 
@@ -46,14 +46,14 @@ Download and run the standalone Windows installer — **no Node.js, Python, FFmp
 
 | File | Platform | Size | SHA-256 |
 | :--- | :--- | :---: | :--- |
-| **[YouCut-Setup-2.4.0.exe](https://github.com/Ady1107/YouCut-2.0/releases/download/v2.4.0/YouCut-Setup-2.4.0.exe)** | Windows 10/11 (x64) | `189.18 MB` | `9D4DC58C6EBE6B12D141AE71DD4E9A72E2CEDE67EB0328C6E3E8CA7C24F94AB5` |
+| **[YouCut-Setup-2.4.1.exe](https://github.com/Ady1107/YouCut-2.0/releases/download/v2.4.1/YouCut-Setup-2.4.1.exe)** | Windows 10/11 (x64) | `189.18 MB` | `0EA4ABA578FE7D014743D41570161DE9BEF165E81BD654CD3B25D045405E2CCC` |
 
 - **Per-user install** (no administrator rights needed) and lets you choose the install folder.
 - Creates Desktop & Start Menu shortcuts and includes a standard uninstaller.
 - User data (`%APPDATA%\YouCut2`) is preserved across upgrades and uninstall.
 - **Verify download checksum (PowerShell)**:
   ```powershell
-  Get-FileHash .\YouCut-Setup-2.4.0.exe -Algorithm SHA256
+  Get-FileHash .\YouCut-Setup-2.4.1.exe -Algorithm SHA256
   ```
 - **Unsigned build notice**: This release is currently **not code-signed**, so Windows SmartScreen or Smart App Control may warn or block execution on some PCs. Check the SHA-256 hash above matches before running.
 

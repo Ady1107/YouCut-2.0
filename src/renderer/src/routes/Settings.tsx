@@ -279,6 +279,10 @@ export const SettingsRoute: React.FC = () => {
               const releaseNotes = youcut?.releaseNotes || '';
               const publishedDate = youcut?.newBuildDate || '';
               const buildSize = youcut?.newBuildSize || '';
+              const progress = youcut?.progress || 0;
+              const speed = youcut?.speed || '';
+              const releaseUrl = youcut?.releaseUrl || '';
+              const errorMessage = youcut?.errorMessage || '';
 
               return (
                 <div id="update-card-youcut" className="w-full min-h-[288px] rounded-[20px] p-5 border border-border bg-card flex flex-col justify-between box-border shadow-sm">
@@ -305,6 +309,26 @@ export const SettingsRoute: React.FC = () => {
                           <span className="w-1.5 h-1.5 rounded-full bg-status-warning" />
                           <span>Update available</span>
                         </div>
+                      ) : status === 'downloading' ? (
+                        <div className="h-6 px-2.5 rounded-full bg-accent-tint flex items-center gap-1.5 text-[12px] font-medium text-accent-tintText whitespace-nowrap shrink-0">
+                          <span className="w-1.5 h-1.5 rounded-full bg-accent animate-pulse" />
+                          <span>Updating</span>
+                        </div>
+                      ) : status === 'installing' ? (
+                        <div className="h-6 px-2.5 rounded-full bg-accent-tint flex items-center gap-1.5 text-[12px] font-medium text-accent-tintText whitespace-nowrap shrink-0">
+                          <RefreshCwIcon size={12} className="animate-spin" />
+                          <span>Installing</span>
+                        </div>
+                      ) : status === 'waitingForIdle' ? (
+                        <div className="h-6 px-2.5 rounded-full bg-status-warningTint flex items-center gap-1.5 text-[12px] font-medium text-status-warning whitespace-nowrap shrink-0">
+                          <span className="w-1.5 h-1.5 rounded-full bg-status-warning" />
+                          <span>Waiting</span>
+                        </div>
+                      ) : status === 'error' ? (
+                        <div className="h-6 px-2.5 rounded-full bg-status-dangerTint flex items-center gap-1.5 text-[12px] font-medium text-status-danger whitespace-nowrap shrink-0">
+                          <span className="w-1.5 h-1.5 rounded-full bg-status-danger" />
+                          <span>Error</span>
+                        </div>
                       ) : status === 'checking' ? (
                         <div className="h-6 px-2.5 rounded-full bg-surface flex items-center gap-1.5 text-[12px] font-medium text-foreground-muted whitespace-nowrap shrink-0">
                           <RefreshCwIcon size={12} className="animate-spin" />
@@ -321,7 +345,47 @@ export const SettingsRoute: React.FC = () => {
                     <div className="text-[12.5px] text-foreground-muted mt-3 truncate" title={checkedAt}>{checkedAt}</div>
 
                     {/* Middle State */}
-                    {status === 'available' ? (
+                    {status === 'downloading' ? (
+                      <div className="mt-5 flex flex-col gap-2">
+                        <div className="w-full h-1.5 rounded-full bg-track overflow-hidden">
+                          <div
+                            className="h-full bg-accent rounded-full transition-all duration-300"
+                            style={{ width: `${Math.max(2, Math.min(100, progress))}%` }}
+                          />
+                        </div>
+                        <div className="flex items-center justify-between text-[12px] font-mono tabular-nums text-foreground-muted">
+                          <span className="truncate">Downloading {targetVer || 'update'}</span>
+                          <span className="shrink-0">
+                            {progress}%{speed ? ` · ${speed}` : ''}
+                          </span>
+                        </div>
+                      </div>
+                    ) : status === 'installing' ? (
+                      <div className="mt-5 flex items-center gap-2 text-[13px] text-foreground font-medium">
+                        <RefreshCwIcon size={14} className="animate-spin text-accent shrink-0" />
+                        <span>{speed === 'Restarting...' ? 'Installing & restarting YouCut...' : 'Verifying installer integrity...'}</span>
+                      </div>
+                    ) : status === 'waitingForIdle' ? (
+                      <div className="mt-5 text-[13px] text-status-warning leading-snug">
+                        Waiting for active downloads to finish before installing {targetVer}.
+                      </div>
+                    ) : status === 'error' ? (
+                      <div className="mt-5 flex flex-col gap-1.5">
+                        <div className="text-[12.5px] text-status-danger leading-snug">
+                          {errorMessage || 'Could not install update.'}
+                        </div>
+                        {releaseUrl && (
+                          <a
+                            href={releaseUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-[12px] text-accent-tintText font-medium hover:underline w-fit"
+                          >
+                            Open release page →
+                          </a>
+                        )}
+                      </div>
+                    ) : status === 'available' ? (
                       <div className="mt-5 flex flex-col gap-1.5">
                         <div className="flex items-center justify-between gap-2 text-[13px]">
                           <span className="text-foreground font-medium truncate">
@@ -339,7 +403,7 @@ export const SettingsRoute: React.FC = () => {
                         </div>
                         {publishedDate && (
                           <div className="text-[11.5px] text-foreground-muted">
-                            Released {publishedDate} · opens GitHub release
+                            Released {publishedDate} · downloads &amp; installs in app
                           </div>
                         )}
                         {showYouCutNotes && releaseNotes && (
@@ -394,18 +458,38 @@ export const SettingsRoute: React.FC = () => {
                     </div>
 
                     {/* Bottom Button */}
-                    {status === 'available' ? (
+                    {status === 'downloading' || status === 'waitingForIdle' ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          window.api?.cancelUpdate?.('youcut');
+                          showToast('YouCut update cancelled', 'info');
+                        }}
+                        className="w-full h-11 rounded-[12px] border border-border-strong bg-surface text-foreground text-sm font-medium flex items-center justify-center hover:bg-surface-hover active:scale-98 transition-all cursor-pointer"
+                      >
+                        Cancel update
+                      </button>
+                    ) : status === 'installing' ? (
+                      <button
+                        type="button"
+                        disabled
+                        className="w-full h-11 rounded-[12px] border border-border-strong bg-surface text-foreground-muted text-sm font-medium flex items-center justify-center gap-2 opacity-70 cursor-not-allowed"
+                      >
+                        <RefreshCwIcon size={15} className="animate-spin" />
+                        <span>Installing...</span>
+                      </button>
+                    ) : status === 'available' || status === 'error' ? (
                       <button
                         type="button"
                         onClick={() => {
                           window.api?.applyUpdate?.('youcut');
-                          showToast(`Opening YouCut ${targetVer || 'latest'} release on GitHub...`, 'info');
+                          showToast(`Downloading YouCut ${targetVer || 'update'}...`, 'info');
                         }}
-                        title={`Open YouCut ${targetVer || 'latest'} release page on GitHub`}
+                        title={`Download and install YouCut ${targetVer || 'latest'} inside the app`}
                         className="w-full h-11 rounded-[12px] bg-accent text-onAccent text-sm font-semibold flex items-center justify-center gap-2 hover:brightness-105 active:scale-98 transition-all shadow-sm cursor-pointer"
                       >
                         <DownloadIcon size={17} strokeWidth={2.4} />
-                        <span>Update now</span>
+                        <span>{status === 'error' ? 'Retry update' : 'Update now'}</span>
                       </button>
                     ) : (
                       <button

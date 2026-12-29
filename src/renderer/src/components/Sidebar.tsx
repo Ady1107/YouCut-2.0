@@ -21,7 +21,13 @@ export const Sidebar: React.FC = () => {
 
   useEffect(() => {
     const sync = (st: any) => {
-      setHasAppUpdate(st?.tools?.youcut?.status === 'available');
+      const ytStatus = st?.tools?.youcut?.status;
+      setHasAppUpdate(
+        ytStatus === 'available' ||
+          ytStatus === 'downloading' ||
+          ytStatus === 'waitingForIdle' ||
+          ytStatus === 'installing'
+      );
     };
     window.api?.getUpdatesState?.().then(sync).catch(() => {});
     const unsub = window.api?.onUpdatesState?.(sync);
@@ -83,8 +89,9 @@ export const Sidebar: React.FC = () => {
         )}
         {item.dot && (
           <span
-            className="w-2 h-2 rounded-full bg-accent flex-none"
-            title="Update available"
+            data-testid="sidebar-update-dot"
+            className="w-2.5 h-2.5 rounded-full bg-status-danger ring-2 ring-sidebar flex-none"
+            title="Update available — open Settings to install"
             aria-label="Update available"
           />
         )}

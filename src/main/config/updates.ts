@@ -1,6 +1,8 @@
 import fs from 'fs';
 import path from 'path';
-import { execFile, execFileSync } from 'child_process';
+import os from 'os';
+import crypto from 'crypto';
+import { execFile, execFileSync, spawn } from 'child_process';
 import { app, shell, BrowserWindow } from 'electron';
 import { getYouCutHome, getBinaryPath } from './paths';
 import { settingsManager } from './settings';
@@ -29,6 +31,9 @@ export interface ToolUpdateState {
   newBuildSize?: string;
   releaseNotes?: string;
   downloadUrl?: string;
+  releaseUrl?: string;
+  expectedSha256?: string;
+  expectedSizeBytes?: number;
   errorMessage?: string;
   retryable?: boolean;
   autoUpdate: boolean;
@@ -233,6 +238,9 @@ class UpdatesManager {
     status: 'available' | 'upToDate';
     targetVersion: string;
     downloadUrl: string;
+    releaseUrl: string;
+    expectedSha256: string;
+    expectedSizeBytes: number;
     releaseNotes: string;
     newBuildDate: string;
     newBuildSize: string;
@@ -243,10 +251,19 @@ class UpdatesManager {
       const exeAsset = Array.isArray(data?.assets)
         ? data.assets.find((a: any) => typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.exe'))
         : null;
+      const releaseUrl =
+        data?.html_url || `https://github.com/Ady1107/YouCut-2.0/releases/tag/${rawTag}`;
+      const rawDigest = typeof exeAsset?.digest === 'string' ? exeAsset.digest.trim() : '';
+      const expectedSha256 = rawDigest.toLowerCase().startsWith('sha256:')
+        ? rawDigest.slice(7).trim().toLowerCase()
+        : '';
       return {
         status: 'available',
         targetVersion: `v${latestTag}`,
-        downloadUrl: data?.html_url || `https://github.com/Ady1107/YouCut-2.0/releases/tag/${rawTag}`,
+        downloadUrl: exeAsset?.browser_download_url || releaseUrl,
+        releaseUrl,
+        expectedSha256,
+        expectedSizeBytes: typeof exeAsset?.size === 'number' && exeAsset.size > 0 ? exeAsset.size : 0,
         releaseNotes: typeof data?.body === 'string' ? data.body : '',
         newBuildDate: typeof data?.published_at === 'string' ? data.published_at.slice(0, 10) : '',
         newBuildSize: exeAsset?.size ? `${Math.round(exeAsset.size / 1_000_000)} MB` : ''
@@ -256,10 +273,99 @@ class UpdatesManager {
       status: 'upToDate',
       targetVersion: '',
       downloadUrl: '',
+      releaseUrl: '',
+      expectedSha256: '',
+      expectedSizeBytes: 0,
       releaseNotes: '',
       newBuildDate: '',
       newBuildSize: ''
     };
+  }
+
+  public async verifyDownloadedInstaller(
+    filePath: string,
+    expectedSizeBytes = 0,
+    expectedSha256 = ''
+  ): Promise<{ ok: true; sha256: string; sizeBytes: number } | { ok: false; error: string }> {
+    try {
+      if (!fs.existsSync(filePath)) {
+        return { ok: false, error: 'Downloaded installer file is missing' };
+      }
+      const stat = fs.statSync(filePath);
+      if (stat.size <= 0) {
+        return { ok: false, error: 'Downloaded installer is empty' };
+      }
+      if (expectedSizeBytes > 0 && stat.size !== expectedSizeBytes) {
+        return {
+          ok: false,
+          error: `Incomplete download (${stat.size} of ${expectedSizeBytes} bytes)`
+        };
+      }
+
+      // Check Windows PE header ('MZ')
+      const fd = fs.openSync(filePath, 'r');
+      const header = Buffer.alloc(2);
+      try {
+        fs.readSync(fd, header, 0, 2, 0);
+      } finally {
+        fs.closeSync(fd);
+      }
+      if (header[0] !== 0x4d || header[1] !== 0x5a) {
+        return { ok: false, error: 'Downloaded file is not a valid Windows installer' };
+      }
+
+      const sha256 = await new Promise<string>((resolveHash, rejectHash) => {
+        const hash = crypto.createHash('sha256');
+        const stream = fs.createReadStream(filePath);
+        stream.on('data', (chunk) => hash.update(chunk));
+        stream.on('end', () => resolveHash(hash.digest('hex').toLowerCase()));
+        stream.on('error', rejectHash);
+      });
+
+      const cleanExpected = (expectedSha256 || '').trim().toLowerCase();
+      if (cleanExpected && sha256 !== cleanExpected) {
+        return { ok: false, error: 'Installer integrity check failed (SHA-256 mismatch)' };
+      }
+
+      return { ok: true, sha256, sizeBytes: stat.size };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Failed to verify installer' };
+    }
+  }
+
+  public buildSelfUpdateScript(
+    parentPid: number,
+    installerPath: string,
+    relaunchExePath: string,
+    logPath: string
+  ): string {
+    const esc = (p: string) => p.replace(/'/g, "''");
+    return [
+      "$ErrorActionPreference = 'Continue'",
+      `$parentPid = ${parentPid}`,
+      `$installer = '${esc(installerPath)}'`,
+      `$appExe = '${esc(relaunchExePath)}'`,
+      `$log = '${esc(logPath)}'`,
+      "Add-Content -Path $log -Value \"[$(Get-Date -Format o)] Waiting for PID $parentPid to exit...\" -Encoding UTF8",
+      "for ($i = 0; $i -lt 40; $i++) {",
+      "  if (-not (Get-Process -Id $parentPid -ErrorAction SilentlyContinue)) { break }",
+      "  Start-Sleep -Milliseconds 500",
+      "}",
+      "Start-Sleep -Milliseconds 600",
+      "try {",
+      "  $p = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru",
+      "  Add-Content -Path $log -Value \"[$(Get-Date -Format o)] Installer exit code: $($p.ExitCode)\" -Encoding UTF8",
+      "  if ($p.ExitCode -eq 0) {",
+      "    Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue",
+      "  }",
+      "} catch {",
+      "  Add-Content -Path $log -Value \"[$(Get-Date -Format o)] Installer launch error: $($_.Exception.Message)\" -Encoding UTF8",
+      "} finally {",
+      "  if (Test-Path -LiteralPath $appExe) {",
+      "    Start-Process -FilePath $appExe | Out-Null",
+      "  }",
+      "}"
+    ].join('\r\n');
   }
 
   private async checkYouCutUpdate(): Promise<void> {
@@ -302,6 +408,9 @@ class UpdatesManager {
       this.state.tools.youcut.status = evaluated.status;
       this.state.tools.youcut.targetVersion = evaluated.targetVersion;
       this.state.tools.youcut.downloadUrl = evaluated.downloadUrl;
+      this.state.tools.youcut.releaseUrl = evaluated.releaseUrl;
+      this.state.tools.youcut.expectedSha256 = evaluated.expectedSha256;
+      this.state.tools.youcut.expectedSizeBytes = evaluated.expectedSizeBytes;
       this.state.tools.youcut.releaseNotes = evaluated.releaseNotes;
       this.state.tools.youcut.newBuildDate = evaluated.newBuildDate;
       this.state.tools.youcut.newBuildSize = evaluated.newBuildSize;
@@ -490,7 +599,9 @@ class UpdatesManager {
         const { done, value } = await reader.read();
         if (done) break;
         if (value) {
-          fileStream.write(Buffer.from(value));
+          if (!fileStream.write(Buffer.from(value))) {
+            await new Promise<void>((resolveDrain) => fileStream.once('drain', resolveDrain));
+          }
           downloadedBytes += value.length;
 
           const now = Date.now();
@@ -589,8 +700,117 @@ class UpdatesManager {
     }
 
     if (tool === 'youcut') {
-      const url = this.state.tools.youcut.downloadUrl || 'https://github.com/Ady1107/YouCut-2.0/releases/latest';
-      shell.openExternal(url);
+      const releaseUrl =
+        this.state.tools.youcut.releaseUrl || 'https://github.com/Ady1107/YouCut-2.0/releases/latest';
+      const downloadUrl = this.state.tools.youcut.downloadUrl || '';
+      const isDirectExe = downloadUrl.toLowerCase().endsWith('.exe');
+
+      // Dev builds or releases missing a direct .exe asset fall back safely to the release page
+      if (!app?.isPackaged || process.platform !== 'win32' || !isDirectExe) {
+        if (!app?.isPackaged) {
+          this.state.tools.youcut.status = 'error';
+          this.state.tools.youcut.errorMessage =
+            'In-app install runs in the packaged Windows app (not dev mode).';
+          this.state.tools.youcut.retryable = true;
+          this.broadcastState();
+          return;
+        }
+        shell.openExternal(releaseUrl);
+        return;
+      }
+
+      // Never terminate active downloads mid-transfer
+      const queueItems = queueManager.getItems();
+      if (queueItems.some((i) => i.status === 'downloading')) {
+        this.state.tools.youcut.status = 'waitingForIdle';
+        this.broadcastState();
+        return;
+      }
+
+      const updateDir = path.join(os.tmpdir(), 'YouCut-Update');
+      if (!fs.existsSync(updateDir)) {
+        fs.mkdirSync(updateDir, { recursive: true });
+      }
+      const verTag = (this.state.tools.youcut.targetVersion || 'latest').replace(/[^a-zA-Z0-9._-]/g, '');
+      const partPath = path.join(updateDir, `YouCut-Setup-${verTag}.exe.part`);
+      const finalInstallerPath = path.join(updateDir, `YouCut-Setup-${verTag}.exe`);
+      const scriptPath = path.join(updateDir, 'apply-update.ps1');
+      const logPath = path.join(getYouCutHome(), 'update.log');
+
+      const ac = new AbortController();
+      this.abortControllers.set('youcut', ac);
+
+      this.state.tools.youcut.status = 'downloading';
+      this.state.tools.youcut.progress = 1;
+      this.state.tools.youcut.speed = 'Connecting...';
+      this.state.tools.youcut.errorMessage = '';
+      this.broadcastState();
+
+      try {
+        await this.streamDownloadToFile(downloadUrl, partPath, ac.signal, (pct, speed) => {
+          this.state.tools.youcut.progress = pct;
+          this.state.tools.youcut.speed = speed;
+          this.broadcastState();
+        });
+
+        if (ac.signal.aborted) {
+          try { if (fs.existsSync(partPath)) fs.unlinkSync(partPath); } catch {}
+          return;
+        }
+
+        this.state.tools.youcut.status = 'installing';
+        this.state.tools.youcut.progress = 100;
+        this.state.tools.youcut.speed = 'Verifying...';
+        this.broadcastState();
+
+        const verification = await this.verifyDownloadedInstaller(
+          partPath,
+          this.state.tools.youcut.expectedSizeBytes || 0,
+          this.state.tools.youcut.expectedSha256 || ''
+        );
+        if (!verification.ok) {
+          try { if (fs.existsSync(partPath)) fs.unlinkSync(partPath); } catch {}
+          this.state.tools.youcut.status = 'error';
+          this.state.tools.youcut.errorMessage = verification.error;
+          this.state.tools.youcut.retryable = true;
+          this.broadcastState();
+          return;
+        }
+
+        try { if (fs.existsSync(finalInstallerPath)) fs.unlinkSync(finalInstallerPath); } catch {}
+        fs.renameSync(partPath, finalInstallerPath);
+
+        const script = this.buildSelfUpdateScript(
+          process.pid,
+          finalInstallerPath,
+          process.execPath,
+          logPath
+        );
+        fs.writeFileSync(scriptPath, script, 'utf-8');
+
+        this.state.tools.youcut.speed = 'Restarting...';
+        this.broadcastState();
+
+        const helper = spawn(
+          'powershell.exe',
+          ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', scriptPath],
+          { detached: true, stdio: 'ignore', windowsHide: true }
+        );
+        helper.unref();
+
+        setTimeout(() => {
+          app.quit();
+        }, 400);
+      } catch (err: any) {
+        try { if (fs.existsSync(partPath)) fs.unlinkSync(partPath); } catch {}
+        if (err?.name === 'AbortError') return;
+        this.state.tools.youcut.status = 'error';
+        this.state.tools.youcut.errorMessage = err?.message || 'Update download failed';
+        this.state.tools.youcut.retryable = true;
+        this.broadcastState();
+      } finally {
+        this.abortControllers.delete('youcut');
+      }
       return;
     }
 

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
+import crypto from 'crypto';
 import { historyStore } from '../src/main/download/history';
 import { updatesManager } from '../src/main/config/updates';
 import {
@@ -229,5 +230,74 @@ describe('Updates Manager Real State Inspection', () => {
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it('extracts direct .exe URL, SHA-256 digest, and size from GitHub releases', () => {
+    const evaluated = updatesManager.evaluateYouCutRelease(
+      {
+        tag_name: 'v2.2.0',
+        html_url: 'https://github.com/Ady1107/YouCut-2.0/releases/tag/v2.2.0',
+        published_at: '2026-12-30T02:00:00Z',
+        body: 'In-app updater',
+        assets: [
+          {
+            name: 'YouCut-Setup-2.2.0.exe',
+            size: 198_370_148,
+            digest: 'sha256:ABCDEF1234567890',
+            browser_download_url: 'https://github.com/Ady1107/YouCut-2.0/releases/download/v2.2.0/YouCut-Setup-2.2.0.exe'
+          }
+        ]
+      },
+      '2.1.0'
+    );
+    expect(evaluated.status).toBe('available');
+    expect(evaluated.downloadUrl).toBe(
+      'https://github.com/Ady1107/YouCut-2.0/releases/download/v2.2.0/YouCut-Setup-2.2.0.exe'
+    );
+    expect(evaluated.releaseUrl).toBe('https://github.com/Ady1107/YouCut-2.0/releases/tag/v2.2.0');
+    expect(evaluated.expectedSha256).toBe('abcdef1234567890');
+    expect(evaluated.expectedSizeBytes).toBe(198_370_148);
+  });
+
+  it('verifies downloaded installer PE header, byte size, and SHA-256 digest', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'youcut-inst-verify-'));
+    try {
+      const goodFile = path.join(tmpDir, 'good.exe');
+      const payload = Buffer.from('MZ_FAKE_WINDOWS_INSTALLER_PAYLOAD_12345');
+      fs.writeFileSync(goodFile, payload);
+      const hash = crypto.createHash('sha256').update(payload).digest('hex');
+
+      const ok = await updatesManager.verifyDownloadedInstaller(goodFile, payload.length, hash);
+      expect(ok.ok).toBe(true);
+
+      const badHash = await updatesManager.verifyDownloadedInstaller(goodFile, payload.length, '0'.repeat(64));
+      expect(badHash.ok).toBe(false);
+      if (!badHash.ok) expect(badHash.error).toContain('SHA-256');
+
+      const badSize = await updatesManager.verifyDownloadedInstaller(goodFile, payload.length + 10, hash);
+      expect(badSize.ok).toBe(false);
+      if (!badSize.ok) expect(badSize.error).toContain('Incomplete');
+
+      const badHeader = path.join(tmpDir, 'html.exe');
+      fs.writeFileSync(badHeader, '<html>error</html>');
+      const badMz = await updatesManager.verifyDownloadedInstaller(badHeader);
+      expect(badMz.ok).toBe(false);
+      if (!badMz.ok) expect(badMz.error).toContain('valid Windows installer');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('generates safe PowerShell self-update launcher escaping quotes and spaces', () => {
+    const script = updatesManager.buildSelfUpdateScript(
+      4321,
+      "C:\\Temp\\User's Dir\\YouCut-Setup-2.2.0.exe",
+      "C:\\Users\\Demo User\\AppData\\Local\\Programs\\YouCut\\YouCut.exe",
+      "C:\\Users\\Demo User\\AppData\\Roaming\\YouCut2\\update.log"
+    );
+    expect(script).toContain('$parentPid = 4321');
+    expect(script).toContain("User''s Dir");
+    expect(script).toContain("ArgumentList '/S' -Wait -PassThru");
+    expect(script).toContain('Start-Process -FilePath $appExe');
   });
 });

@@ -34,6 +34,15 @@ export function getBinaryPath(binaryName: string): string {
 }
 
 export function getDefaultDownloadsDir(platform: string = 'YouTube'): string {
+  if (process.env.YOUCUT_DOWNLOADS_DIR) {
+    const custom = path.resolve(process.env.YOUCUT_DOWNLOADS_DIR);
+    if (!fs.existsSync(custom)) {
+      try {
+        fs.mkdirSync(custom, { recursive: true });
+      } catch {}
+    }
+    return custom;
+  }
   const downloadsDir = app?.getPath ? app.getPath('downloads') : path.join(os.homedir(), 'Downloads');
   const base = path.join(downloadsDir, 'YouCut', platform);
   if (!fs.existsSync(base)) {

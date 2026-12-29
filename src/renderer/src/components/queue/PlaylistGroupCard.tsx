@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { QueueGroup, QueueItem } from '../../../../shared/types';
+import { formatBytes } from '../../../../shared/format';
 import { ProgressBar } from './ProgressBar';
 import {
   CheckIcon,
@@ -74,8 +75,15 @@ export const PlaylistGroupCard: React.FC<PlaylistGroupCardProps> = ({
     return 'Finished';
   }, [isGroupRunning, isGroupPaused, waitingItems.length, pausedItems.length, failedItems.length, doneItems.length, totalCount]);
 
-  // C1: Counters text: "1 done · 5 failed · 0 waiting · 0 active"
-  const countersText = `${doneItems.length} done · ${failedItems.length} failed · ${waitingItems.length + pausedItems.length} waiting · ${activeItem ? 1 : 0} active`;
+  // C1: Counters text (shows paused accurately instead of lumping into waiting!)
+  const countersParts = [
+    `${doneItems.length} done`,
+    `${failedItems.length} failed`
+  ];
+  if (pausedItems.length > 0) countersParts.push(`${pausedItems.length} paused`);
+  countersParts.push(`${waitingItems.length} waiting`);
+  countersParts.push(`${activeItem ? 1 : 0} active`);
+  const countersText = countersParts.join(' · ');
 
   // Group progress = (finished children + current child fraction) / total children
   const activeFraction = activeItem ? (activeItem.progress.percent || 0) / 100 : 0;
@@ -151,7 +159,7 @@ export const PlaylistGroupCard: React.FC<PlaylistGroupCardProps> = ({
       data-testid="playlist-group-card"
     >
       {/* Group Header */}
-      <div className="flex items-start justify-between gap-3 min-w-0">
+      <div className="flex flex-col xl:flex-row xl:items-start xl:justify-between gap-3 min-w-0">
         <div className="flex items-start gap-3 min-w-0 flex-1">
           {/* Stack Icon */}
           <div className="w-10 h-10 rounded-[12px] bg-surface border border-border flex items-center justify-center text-foreground flex-none">
@@ -164,28 +172,33 @@ export const PlaylistGroupCard: React.FC<PlaylistGroupCardProps> = ({
 
           {/* Group Title & Details */}
           <div className="flex-1 min-w-0 flex flex-col gap-1">
-            <div className="flex items-center flex-wrap gap-2">
+            <div className="flex items-center justify-between gap-2 min-w-0">
               <h3
-                className="font-display font-bold text-base text-foreground truncate max-w-sm"
+                className="font-display font-bold text-base text-foreground truncate min-w-0"
                 title={group.title}
               >
                 {group.title}
               </h3>
+              <span className="xl:hidden font-display font-bold text-xl text-foreground select-none flex-none tabular-nums">
+                {groupProgressPct}%
+              </span>
+            </div>
 
-              <span className="px-2 py-0.5 rounded-full bg-accent-tint text-accent-tintText font-semibold text-[11px] capitalize">
+            <div className="flex items-center flex-wrap gap-1.5">
+              <span className="px-2 py-0.5 rounded-full bg-accent-tint text-accent-tintText font-semibold text-[11px] capitalize whitespace-nowrap">
                 YouTube
               </span>
 
-              <span className="px-2 py-0.5 rounded-full bg-surface text-foreground-subtle text-[11px] font-medium border border-border-subtle">
+              <span className="px-2 py-0.5 rounded-full bg-surface text-foreground-subtle text-[11px] font-medium border border-border-subtle whitespace-nowrap">
                 Playlist
               </span>
 
-              <span className="px-2 py-0.5 rounded-[6px] bg-surface text-foreground-subtle font-mono text-[11px] border border-border-subtle">
+              <span className="px-2 py-0.5 rounded-[6px] bg-surface text-foreground-subtle font-mono text-[11px] border border-border-subtle whitespace-nowrap">
                 {formatText} · {qualityText}
               </span>
 
               {/* Derived status badge */}
-              <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+              <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap ${
                 isGroupRunning
                   ? 'bg-accent-tint text-accent'
                   : isGroupPaused
@@ -210,8 +223,8 @@ export const PlaylistGroupCard: React.FC<PlaylistGroupCardProps> = ({
         </div>
 
         {/* Big Percent & Group Action Buttons (C1) */}
-        <div className="flex items-center gap-2 flex-none">
-          <span className="font-display font-bold text-2xl text-foreground select-none mr-2">
+        <div className="flex items-center flex-wrap gap-2 flex-none xl:justify-end">
+          <span className="hidden xl:inline font-display font-bold text-2xl text-foreground select-none mr-1 tabular-nums">
             {groupProgressPct}%
           </span>
 
@@ -350,7 +363,7 @@ export const PlaylistGroupCard: React.FC<PlaylistGroupCardProps> = ({
                 <button
                   type="button"
                   onClick={handleBatchStartNow}
-                  className="px-2.5 py-1 rounded-[6px] bg-accent text-[#1A0805] hover:opacity-90 font-bold"
+                  className="px-2.5 py-1 rounded-[6px] bg-accent text-onAccent hover:opacity-90 font-bold"
                 >
                   Start now
                 </button>
@@ -389,7 +402,7 @@ export const PlaylistGroupCard: React.FC<PlaylistGroupCardProps> = ({
             const isFailed = child.status === 'failed';
             const isSelected = selectedChildIds.has(child.id);
 
-            const sizeMb = child.sizeBytes ? `${(child.sizeBytes / (1024 * 1024)).toFixed(1)} MB` : '';
+            const sizeMb = child.sizeBytes ? formatBytes(child.sizeBytes) : '';
 
             return (
               <div
@@ -399,15 +412,22 @@ export const PlaylistGroupCard: React.FC<PlaylistGroupCardProps> = ({
                 }`}
                 data-testid={`playlist-row-${childIdx}`}
               >
-                <div className="flex items-center gap-3 min-h-[36px]">
+                <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 sm:gap-3 min-h-[36px] min-w-0">
                   {/* C4 Checkbox */}
-                  <input
-                    type="checkbox"
-                    checked={isSelected}
-                    onChange={() => toggleSelectChild(child.id)}
-                    className="w-3.5 h-3.5 rounded border border-border accent-accent cursor-pointer flex-none"
+                  <button
+                    type="button"
+                    role="checkbox"
+                    aria-checked={isSelected}
                     aria-label={`Select video ${childIdx}`}
-                  />
+                    onClick={() => toggleSelectChild(child.id)}
+                    className={`w-4 h-4 rounded-[5px] border flex items-center justify-center flex-none transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'bg-accent border-accent text-onAccent'
+                        : 'bg-card border-border-strong hover:border-border-muted'
+                    }`}
+                  >
+                    {isSelected && <CheckIcon size={10} strokeWidth={3} />}
+                  </button>
 
                   {/* Index zero-padded */}
                   <span className="font-mono text-foreground-muted/70 w-6 flex-none text-[11px]">
@@ -474,8 +494,8 @@ export const PlaylistGroupCard: React.FC<PlaylistGroupCardProps> = ({
                     {isDone && (
                       <div className="flex items-center gap-2">
                         {sizeMb && <span className="text-foreground-muted text-[11px]">{sizeMb}</span>}
-                        <span className="text-status-success font-semibold text-[11px]">
-                          Done
+                        <span className="text-status-success font-semibold text-[11px]" title={child.phase}>
+                          {child.phase?.startsWith('Skipped') ? 'Skipped' : 'Done'}
                         </span>
                         {child.filePath && (
                           <button
@@ -592,9 +612,19 @@ export const PlaylistGroupCard: React.FC<PlaylistGroupCardProps> = ({
                 {/* Failed Item One-Line Error and Stderr Details Accordion (C2) */}
                 {isFailed && (
                   <div className="pl-9 pr-2 text-[11px] text-status-danger/90 font-sans flex items-center justify-between">
-                    <span className="truncate" title={child.error}>
-                      {child.error || 'Download failed'}
-                    </span>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="truncate" title={child.error}>
+                        {child.error || 'Download failed'}
+                      </span>
+                      {child.error?.includes('429') && (
+                        <span
+                          className="w-3.5 h-3.5 rounded-full bg-status-danger/20 border border-status-danger/50 text-status-danger flex items-center justify-center text-[9px] font-bold cursor-help flex-none"
+                          title="Safety cooldown prevents IP bans from YouTube"
+                        >
+                          !
+                        </span>
+                      )}
+                    </div>
                     {child.stderrTail && child.stderrTail.length > 0 && (
                       <button
                         type="button"
@@ -610,7 +640,7 @@ export const PlaylistGroupCard: React.FC<PlaylistGroupCardProps> = ({
 
                 {/* Expanded Stderr Details Box */}
                 {expandedErrorId === child.id && child.stderrTail && child.stderrTail.length > 0 && (
-                  <div className="mt-1 ml-9 mr-2 p-2 rounded bg-[#0B0C10] border border-border text-[10px] font-mono text-foreground-muted overflow-x-auto max-h-32">
+                  <div className="mt-1 ml-9 mr-2 p-2 rounded bg-inset border border-border text-[10px] font-mono text-foreground-muted overflow-x-auto max-h-32">
                     <pre className="whitespace-pre-wrap">{child.stderrTail.join('\n')}</pre>
                   </div>
                 )}
@@ -621,13 +651,22 @@ export const PlaylistGroupCard: React.FC<PlaylistGroupCardProps> = ({
           {/* Inset Footer */}
           <div className="flex items-center justify-between pt-2 px-2 border-t border-border-subtle mt-1 text-xs">
             <div className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={selectedChildIds.size === childrenItems.length && childrenItems.length > 0}
-                onChange={toggleSelectAll}
-                className="w-3.5 h-3.5 rounded border border-border accent-accent cursor-pointer"
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={selectedChildIds.size === childrenItems.length && childrenItems.length > 0}
                 aria-label="Select all videos in playlist"
-              />
+                onClick={toggleSelectAll}
+                className={`w-4 h-4 rounded-[5px] border flex items-center justify-center flex-none transition-colors cursor-pointer ${
+                  selectedChildIds.size === childrenItems.length && childrenItems.length > 0
+                    ? 'bg-accent border-accent text-onAccent'
+                    : 'bg-card border-border-strong hover:border-border-muted'
+                }`}
+              >
+                {selectedChildIds.size === childrenItems.length && childrenItems.length > 0 && (
+                  <CheckIcon size={10} strokeWidth={3} />
+                )}
+              </button>
               <span className="text-foreground-muted font-mono text-[11px]">
                 Select all ({childrenItems.length} videos)
               </span>

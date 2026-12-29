@@ -1,7 +1,7 @@
 import { app, BrowserWindow, shell, ipcMain, clipboard, session, dialog } from 'electron';
 import { join } from 'path';
 import fs from 'fs';
-import { exec, execFile } from 'child_process';
+import { exec, execFile, execFileSync } from 'child_process';
 import { getYouCutHome, getBinaryPath, getDefaultDownloadsDir } from './config/paths';
 import { settingsManager } from './config/settings';
 import { updatesManager, ToolId } from './config/updates';
@@ -9,20 +9,23 @@ import { queueManager } from './download/queue';
 import { historyStore } from './download/history';
 import { detectPlaylistUrl, fetchPlaylistInfo } from './download/playlist';
 
-const isDev = !app.isPackaged;
+const isDev = Boolean(!app?.isPackaged);
 
 // Set userData to YOUCUT_HOME before anything else
 const youcutHome = getYouCutHome();
 try {
-  app.setPath('userData', youcutHome);
+  app?.setPath?.('userData', youcutHome);
 } catch (e) {
   console.warn('[Main] Failed to set userData path:', e);
 }
 
-// Disable GPU in sandbox to prevent access violation crashes
-app.commandLine.appendSwitch('no-sandbox');
-app.commandLine.appendSwitch('disable-gpu');
-app.commandLine.appendSwitch('disable-software-rasterizer');
+// Configure graphics rendering: disable hardware acceleration safely without breaking software rasterizer fallback
+app?.commandLine?.appendSwitch('no-sandbox');
+try {
+  app?.disableHardwareAcceleration?.();
+} catch (e) {
+  console.warn('[Main] Failed to disable hardware acceleration:', e);
+}
 
 let mainWindow: BrowserWindow | null = null;
 const activeChildPids = new Set<number>();
@@ -87,8 +90,8 @@ function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: isFixture ? 1440 : 1176,
     height: isFixture ? 1100 : 784,
-    minWidth: 1040,
-    minHeight: 720,
+    minWidth: 960,
+    minHeight: 620,
     show: false,
     autoHideMenuBar: true,
     backgroundColor: '#0B0C10',
@@ -141,7 +144,8 @@ function createWindow(): void {
 }
 
 // IPC Handlers - registered exactly once
-ipcMain.handle('app:version', () => app.getVersion());
+if (ipcMain?.handle) {
+ipcMain.handle('app:version', () => app?.getVersion ? app.getVersion() : '2.0.0');
 ipcMain.handle('app:home', () => getYouCutHome());
 ipcMain.handle('binaries:status', () => {
   return {
@@ -186,6 +190,7 @@ ipcMain.handle('queue:resume-all', () => queueManager.resumeAll());
 ipcMain.handle('queue:resume-cooldown', () => queueManager.resumeCooldown());
 ipcMain.handle('queue:clear-completed', () => queueManager.clearCompleted());
 ipcMain.handle('queue:set-concurrency', (_event, n: number) => queueManager.setMaxConcurrency(n));
+ipcMain.handle('queue:set-concurrent-fragments', (_event, n: number) => queueManager.setConcurrentFragments(n));
 
 // Playlist IPC Handlers
 ipcMain.handle('playlist:detect', (_event, url: string) => detectPlaylistUrl(url));
@@ -229,7 +234,11 @@ ipcMain.handle('dialog:open-directory', async (_event, defaultPath?: string) => 
 });
 
 ipcMain.handle('downloads:get-default', (_event, platform: string) => {
-  return getDefaultDownloadsDir(platform || 'YouTube');
+  if (process.env.YOUCUT_DOWNLOADS_DIR) {
+    return getDefaultDownloadsDir(platform || 'YouTube');
+  }
+  const settings = settingsManager.getSettings();
+  return settings.downloads?.defaultFolder || getDefaultDownloadsDir(platform || 'YouTube');
 });
 
 // Settings IPC Handlers
@@ -313,21 +322,39 @@ ipcMain.handle('cookies:validate-file', (_event, filePath: string) => {
   }
 });
 
+function detectJsRuntime() {
+  const denoPath = getBinaryPath('deno');
+  if (fs.existsSync(denoPath)) {
+    try {
+      const out = execFileSync(denoPath, ['--version'], { encoding: 'utf-8', timeout: 4000 });
+      const firstLine = (out.split(/[\r\n]+/)[0] || '').trim();
+      const match = firstLine.match(/deno\s+([0-9.]+)/i);
+      const version = match ? match[1] : firstLine || 'unknown';
+      return { name: 'Deno', version, path: denoPath, label: `Deno ${version} (bundled)` };
+    } catch {
+      return { name: 'Deno', version: 'unknown', path: denoPath, label: 'Deno (bundled)' };
+    }
+  }
+  console.warn('[JS Runtime] WARNING: No JavaScript runtime (Deno) found at:', denoPath);
+  return { name: 'none', version: 'not found', path: 'not found', label: 'None (missing)' };
+}
+
 ipcMain.handle('diagnostics:get', () => {
   const settings = settingsManager.getSettings();
-  const denoPath = getBinaryPath('deno');
+  const jsRuntime = detectJsRuntime();
+  const updState = updatesManager.getState();
   const diagnostics = {
     app: 'YouCut v2.0',
     platform: process.platform,
     arch: process.arch,
     binaries: {
-      ytdlp: '2026.10.26',
-      ffmpeg: 'N-127579-g5cb9fcd211-20261016',
-      ffprobe: '7.1',
-      deno: '2.9.8',
-      denoPath: fs.existsSync(denoPath) ? denoPath : 'not found'
+      ytdlp: updState.tools.ytdlp.version,
+      ffmpeg: updState.tools.ffmpeg.version,
+      ffprobe: updState.tools.ffmpeg.version,
+      deno: jsRuntime.version,
+      denoPath: jsRuntime.path
     },
-    jsRuntime: fs.existsSync(denoPath) ? 'Deno 2.9.8 (bundled)' : 'none',
+    jsRuntime: jsRuntime.label,
     settings: {
       appearance: settings.appearance,
       downloads: {
@@ -370,14 +397,26 @@ ipcMain.handle('youtube:fetch-info', async (_event, rawUrl: string) => {
 
   return new Promise((resolve, reject) => {
     const denoPath = getBinaryPath('deno');
+    const settings = settingsManager.getSettings();
     const args = [
+      '-4',
+      '--socket-timeout',
+      '15',
       '--dump-json',
       '--no-playlist',
-      '--js-runtimes',
-      `deno:${denoPath}`,
-      '--no-warnings',
-      cleanUrl
+      '--no-warnings'
     ];
+    if (fs.existsSync(denoPath)) {
+      args.push('--js-runtimes', `deno:${denoPath}`);
+    }
+
+    if (settings.cookies?.file && fs.existsSync(settings.cookies.file)) {
+      args.push('--cookies', settings.cookies.file);
+    } else if (settings.cookies?.browser && settings.cookies.browser !== 'none') {
+      args.push('--cookies-from-browser', settings.cookies.browser.toLowerCase());
+    }
+
+    args.push(cleanUrl);
 
     execFile(
       ytdlpPath,
@@ -445,7 +484,9 @@ ipcMain.handle('youtube:fetch-info', async (_event, rawUrl: string) => {
     );
   });
 });
+}
 
+if (app?.whenReady) {
 app.whenReady().then(() => {
   // Grant clipboard and media permissions for the app session
   session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
@@ -458,11 +499,29 @@ app.whenReady().then(() => {
 
   createWindow();
 
+  // Check GitHub for updates after startup when enabled in Settings
+  if (!process.env.VITEST && process.env.PLAYWRIGHT_TEST !== '1') {
+    setTimeout(() => {
+      const upd = settingsManager.getSettings().updates;
+      if (upd?.app?.checkOnStartup) {
+        updatesManager.checkUpdates('youcut').catch(() => {});
+      }
+      if (upd?.ytdlp?.autoUpdate) {
+        updatesManager.checkUpdates('ytdlp').catch(() => {});
+      }
+      if (upd?.ffmpeg?.autoUpdate) {
+        updatesManager.checkUpdates('ffmpeg').catch(() => {});
+      }
+    }, 3500);
+  }
+
   app.on('activate', function () {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
 });
+}
 
+if (app?.on) {
 app.on('before-quit', () => {
   cleanupAllProcesses();
 });
@@ -473,6 +532,7 @@ app.on('window-all-closed', () => {
     app.quit();
   }
 });
+}
 
 // Global uncaughtException handler (Lesson 10)
 process.on('uncaughtException', (err) => {

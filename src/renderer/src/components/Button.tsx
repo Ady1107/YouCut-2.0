@@ -33,12 +33,12 @@ export const Button: React.FC<ButtonProps> = ({
   };
 
   const variantClasses: Record<ButtonVariant, string> = {
-    primary: 'bg-accent text-[#1A0805] hover:brightness-105 active:brightness-95 border-0 shadow-sm',
-    secondary: 'bg-[#1B1E27] text-foreground border border-[#2A2E3B] hover:bg-[#242834] hover:border-[#3A3F4E]',
-    'accent-tint': 'bg-[#2A1B19] text-[#FF8C7E] border border-accent hover:brightness-110',
-    outline: 'bg-transparent text-foreground-subtle border border-[#2A2E3B] hover:text-foreground hover:border-[#3A3F4E]',
-    ghost: 'bg-transparent text-foreground-muted hover:text-foreground hover:bg-[#1B1E27]/70',
-    danger: 'bg-red-500/10 text-red-400 border border-red-500/30 hover:bg-red-500/20'
+    primary: 'bg-accent text-onAccent hover:brightness-105 active:brightness-95 border-0 shadow-sm',
+    secondary: 'bg-surface text-foreground border border-border-strong hover:bg-surface-hover hover:border-border-muted',
+    'accent-tint': 'bg-accent-tint text-accent-tintText border border-accent hover:brightness-110',
+    outline: 'bg-transparent text-foreground-subtle border border-border-strong hover:text-foreground hover:border-border-muted',
+    ghost: 'bg-transparent text-foreground-muted hover:text-foreground hover:bg-surface/70',
+    danger: 'bg-status-dangerTint text-status-danger border border-status-danger/30 hover:brightness-110'
   };
 
   return (

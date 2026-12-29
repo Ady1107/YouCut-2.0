@@ -49,6 +49,8 @@ class UpdatesManager {
   private abortControllers: Map<ToolId, AbortController> = new Map();
   private lastManualCheckTime: number = 0;
   private isFixture: boolean;
+  private versionsLoaded = false;
+  private versionsPromise: Promise<void> | null = null;
 
   constructor() {
     this.isFixture =
@@ -65,16 +67,16 @@ class UpdatesManager {
           id: 'youcut',
           name: 'YouCut',
           version: '2.0.0',
-          status: this.isFixture ? 'upToDate' : 'upToDate',
-          checkedAt: this.isFixture ? 'today, 14:02' : 'Checked today, 14:02',
+          status: 'upToDate',
+          checkedAt: this.isFixture ? 'today, 14:02' : (settings.updates.lastCheckedAt ? `Checked ${settings.updates.lastCheckedAt}` : 'Not checked yet'),
           autoUpdate: settings.updates.app.checkOnStartup
         },
         ytdlp: {
           id: 'ytdlp',
           name: 'yt-dlp',
-          version: '2026.10.26',
+          version: this.isFixture ? '2026.10.26' : 'Checking...',
           status: this.isFixture ? 'downloading' : 'upToDate',
-          checkedAt: this.isFixture ? 'Download engine · started just now' : 'Download engine · checked today',
+          checkedAt: this.isFixture ? 'Download engine · started just now' : 'Download engine',
           progress: this.isFixture ? 64 : 0,
           speed: this.isFixture ? '5.2 MB/s' : '',
           targetVersion: this.isFixture ? 'v2026.11.12' : '',
@@ -83,9 +85,9 @@ class UpdatesManager {
         ffmpeg: {
           id: 'ffmpeg',
           name: 'FFmpeg',
-          version: 'N-127579-g5cb9fcd211-20261016',
+          version: this.isFixture ? 'N-127579-g5cb9fcd211-20261016' : 'Checking...',
           status: this.isFixture ? 'available' : 'upToDate',
-          checkedAt: this.isFixture ? 'Video tools · checked today, 14:02' : 'Video tools · checked today',
+          checkedAt: this.isFixture ? 'Video tools · checked today, 14:02' : 'Video tools',
           newBuildDate: this.isFixture ? '2026-11-12' : '',
           newBuildSize: this.isFixture ? '82 MB' : '',
           autoUpdate: settings.updates.ffmpeg.autoUpdate
@@ -93,8 +95,8 @@ class UpdatesManager {
       }
     };
 
-    if (!this.isFixture) {
-      this.initRealVersions();
+    if (!this.isFixture && !process.env.VITEST) {
+      this.versionsPromise = this.initRealVersions();
     }
   }
 
@@ -103,7 +105,7 @@ class UpdatesManager {
   }
 
   private broadcastState(): void {
-    const windows = BrowserWindow.getAllWindows();
+    const windows = BrowserWindow?.getAllWindows?.() || [];
     for (const win of windows) {
       if (!win.isDestroyed()) {
         win.webContents.send('updates:state', this.getState());
@@ -111,47 +113,82 @@ class UpdatesManager {
     }
   }
 
-  private initRealVersions(): void {
+  private runExecFile(cmd: string, args: string[]): Promise<string> {
+    return new Promise((resolve, reject) => {
+      execFile(cmd, args, { timeout: 10000 }, (err, stdout) => {
+        if (err) reject(err);
+        else resolve(stdout || '');
+      });
+    });
+  }
+
+  private async ensureRealVersionsLoaded(): Promise<void> {
+    if (this.isFixture) return;
+    if (!this.versionsPromise) {
+      this.versionsPromise = this.initRealVersions();
+    }
+    await this.versionsPromise;
+    if (!this.versionsLoaded) {
+      this.versionsPromise = this.initRealVersions();
+      await this.versionsPromise;
+    }
+  }
+
+  private async initRealVersions(): Promise<void> {
     try {
-      this.state.tools.youcut.version = app.getVersion();
+      this.state.tools.youcut.version = app?.getVersion ? app.getVersion() : '2.0.0';
     } catch {
       this.state.tools.youcut.version = '2.0.0';
     }
 
+    const tasks: Promise<void>[] = [];
+
     const ytdlpPath = getBinaryPath('yt-dlp');
     if (fs.existsSync(ytdlpPath)) {
-      execFile(ytdlpPath, ['--version'], (err, stdout) => {
-        if (!err && stdout.trim()) {
-          this.state.tools.ytdlp.version = stdout.trim();
-          this.broadcastState();
-        }
-      });
+      tasks.push(
+        this.runExecFile(ytdlpPath, ['--version'])
+          .then((stdout) => {
+            if (stdout.trim()) this.state.tools.ytdlp.version = stdout.trim();
+          })
+          .catch(() => {})
+      );
     }
 
     const ffmpegPath = getBinaryPath('ffmpeg');
     if (fs.existsSync(ffmpegPath)) {
-      execFile(ffmpegPath, ['-version'], (err, stdout) => {
-        if (!err && stdout.trim()) {
-          const firstLine = stdout.split('\n')[0].trim();
-          // Extract short version like N-127579-g5cb9fcd211-20261016 or 7.1
-          const match = firstLine.match(/ffmpeg version\s+([^\s]+)/i);
-          this.state.tools.ffmpeg.version = match ? match[1] : firstLine;
-          this.broadcastState();
-        }
-      });
+      tasks.push(
+        this.runExecFile(ffmpegPath, ['-version'])
+          .then((stdout) => {
+            if (stdout.trim()) {
+              const firstLine = stdout.split(/\r?\n/)[0].trim();
+              const match = firstLine.match(/ffmpeg version\s+([^\s]+)/i);
+              this.state.tools.ffmpeg.version = match ? match[1] : firstLine;
+            }
+          })
+          .catch(() => {})
+      );
     }
+
+    await Promise.allSettled(tasks);
+    this.versionsLoaded = true;
+    this.broadcastState();
   }
 
   public async checkUpdates(target: 'all' | ToolId = 'all'): Promise<UpdatesState> {
     const now = Date.now();
-    if (now - this.lastManualCheckTime < 5000 && !this.isFixture) {
+    if (target === 'all' && now - this.lastManualCheckTime < 2500 && !this.isFixture) {
       return this.getState();
     }
-    this.lastManualCheckTime = now;
+    if (target === 'all') {
+      this.lastManualCheckTime = now;
+    }
 
     if (this.isFixture) {
       return this.getState();
     }
+
+    // Always read the REAL installed versions before comparing against GitHub!
+    await this.ensureRealVersionsLoaded();
 
     if (target === 'all') {
       this.state.isCheckingAll = true;
@@ -189,37 +226,101 @@ class UpdatesManager {
     return this.getState();
   }
 
+  public evaluateYouCutRelease(
+    data: any,
+    currentVersion: string
+  ): {
+    status: 'available' | 'upToDate';
+    targetVersion: string;
+    downloadUrl: string;
+    releaseNotes: string;
+    newBuildDate: string;
+    newBuildSize: string;
+  } {
+    const rawTag = (data?.tag_name || '').trim();
+    const latestTag = rawTag.replace(/^v/i, '');
+    if (latestTag && this.isNewerSemver(latestTag, currentVersion)) {
+      const exeAsset = Array.isArray(data?.assets)
+        ? data.assets.find((a: any) => typeof a?.name === 'string' && a.name.toLowerCase().endsWith('.exe'))
+        : null;
+      return {
+        status: 'available',
+        targetVersion: `v${latestTag}`,
+        downloadUrl: data?.html_url || `https://github.com/Ady1107/YouCut-2.0/releases/tag/${rawTag}`,
+        releaseNotes: typeof data?.body === 'string' ? data.body : '',
+        newBuildDate: typeof data?.published_at === 'string' ? data.published_at.slice(0, 10) : '',
+        newBuildSize: exeAsset?.size ? `${Math.round(exeAsset.size / 1_000_000)} MB` : ''
+      };
+    }
+    return {
+      status: 'upToDate',
+      targetVersion: '',
+      downloadUrl: '',
+      releaseNotes: '',
+      newBuildDate: '',
+      newBuildSize: ''
+    };
+  }
+
   private async checkYouCutUpdate(): Promise<void> {
+    const checkedLabel = 'Checked today, ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     try {
       const res = await fetch('https://api.github.com/repos/Ady1107/YouCut-2.0/releases/latest', {
-        headers: { 'User-Agent': 'YouCut-2.0-App' }
+        headers: {
+          'User-Agent': 'YouCut-2.0-App',
+          Accept: 'application/vnd.github+json'
+        },
+        signal: AbortSignal.timeout(10000)
       });
+      if (res.status === 404) {
+        // No published release yet: never show a fake update
+        this.state.tools.youcut.status = 'upToDate';
+        this.state.tools.youcut.targetVersion = '';
+        this.state.tools.youcut.downloadUrl = '';
+        this.state.tools.youcut.releaseNotes = '';
+        this.state.tools.youcut.newBuildDate = '';
+        this.state.tools.youcut.newBuildSize = '';
+        this.state.tools.youcut.checkedAt = `No release published · ${checkedLabel}`;
+        this.broadcastState();
+        return;
+      }
       if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
+        this.state.tools.youcut.status = 'upToDate';
+        this.state.tools.youcut.targetVersion = '';
+        this.state.tools.youcut.downloadUrl = '';
+        this.state.tools.youcut.releaseNotes = '';
+        this.state.tools.youcut.newBuildDate = '';
+        this.state.tools.youcut.newBuildSize = '';
+        this.state.tools.youcut.checkedAt = `GitHub HTTP ${res.status} · ${checkedLabel}`;
+        this.broadcastState();
+        return;
       }
       const data: any = await res.json();
-      const latestTag = (data.tag_name || '').replace(/^v/, '');
-      const currentVersion = app.getVersion();
+      const currentVersion = app?.getVersion ? app.getVersion() : '2.0.0';
+      const evaluated = this.evaluateYouCutRelease(data, currentVersion);
 
-      if (this.isNewerSemver(latestTag, currentVersion)) {
-        this.state.tools.youcut.status = 'available';
-        this.state.tools.youcut.targetVersion = `v${latestTag}`;
-        this.state.tools.youcut.downloadUrl = data.html_url;
-        this.state.tools.youcut.releaseNotes = data.body || '';
-      } else {
-        this.state.tools.youcut.status = 'upToDate';
-      }
-      this.state.tools.youcut.checkedAt = 'Checked today, ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    } catch (err: any) {
-      this.state.tools.youcut.status = 'error';
-      this.state.tools.youcut.errorMessage = 'Could not check for YouCut updates';
-      this.state.tools.youcut.retryable = true;
+      this.state.tools.youcut.status = evaluated.status;
+      this.state.tools.youcut.targetVersion = evaluated.targetVersion;
+      this.state.tools.youcut.downloadUrl = evaluated.downloadUrl;
+      this.state.tools.youcut.releaseNotes = evaluated.releaseNotes;
+      this.state.tools.youcut.newBuildDate = evaluated.newBuildDate;
+      this.state.tools.youcut.newBuildSize = evaluated.newBuildSize;
+      this.state.tools.youcut.checkedAt = checkedLabel;
+    } catch {
+      this.state.tools.youcut.status = 'upToDate';
+      this.state.tools.youcut.targetVersion = '';
+      this.state.tools.youcut.downloadUrl = '';
+      this.state.tools.youcut.releaseNotes = '';
+      this.state.tools.youcut.newBuildDate = '';
+      this.state.tools.youcut.newBuildSize = '';
+      this.state.tools.youcut.checkedAt = `Could not reach GitHub · ${checkedLabel}`;
     }
     this.broadcastState();
   }
 
   private async checkYtDlpUpdate(): Promise<void> {
     try {
+      await this.ensureRealVersionsLoaded();
       const res = await fetch('https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest', {
         headers: { 'User-Agent': 'YouCut-2.0-App' }
       });
@@ -227,46 +328,194 @@ class UpdatesManager {
         throw new Error(`HTTP ${res.status}`);
       }
       const data: any = await res.json();
-      const latestTag = (data.tag_name || '').replace(/^v/, '');
-      const currentVer = this.state.tools.ytdlp.version;
+      const latestTag = (data.tag_name || '').replace(/^v/, '').trim();
+      const currentVer = (this.state.tools.ytdlp.version || '').trim();
 
-      if (this.compareYtDlpVersions(latestTag, currentVer) > 0) {
+      const hasRealInstalled = /^\d{4}\.\d{1,2}\.\d{1,2}/.test(currentVer);
+      if (hasRealInstalled && latestTag && this.compareYtDlpVersions(latestTag, currentVer) > 0) {
         this.state.tools.ytdlp.status = 'available';
         this.state.tools.ytdlp.targetVersion = `v${latestTag}`;
+        this.state.tools.ytdlp.downloadUrl = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe';
       } else {
         this.state.tools.ytdlp.status = 'upToDate';
+        this.state.tools.ytdlp.targetVersion = '';
+        this.state.tools.ytdlp.downloadUrl = '';
       }
       this.state.tools.ytdlp.checkedAt = 'Download engine · checked today, ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    } catch (err: any) {
-      this.state.tools.ytdlp.status = 'error';
-      this.state.tools.ytdlp.errorMessage = 'Could not check for yt-dlp updates';
-      this.state.tools.ytdlp.retryable = true;
+    } catch {
+      this.state.tools.ytdlp.status = 'upToDate';
+      this.state.tools.ytdlp.targetVersion = '';
+      this.state.tools.ytdlp.downloadUrl = '';
+      this.state.tools.ytdlp.checkedAt = 'Download engine · checked today, ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     }
     this.broadcastState();
   }
 
+  public shouldFlagFfmpegUpdate(
+    installedVersion: string,
+    remoteTag: string,
+    publishedDate: string,
+    installedMtimeMs: number,
+    lastInstalledBuildDate: string,
+    lastUpdatedMs: number,
+    nowMs = Date.now()
+  ): boolean {
+    const cleanRemoteTag = (remoteTag || '').replace(/^v/i, '').trim();
+    const cleanInstalled = (installedVersion || '').trim();
+
+    // 1. Release builds (e.g. "9.1" vs "9.1-essentials_build-www.gyan.dev")
+    const remoteSemver = cleanRemoteTag.match(/^(\d+(?:\.\d+)+)/)?.[1];
+    const installedSemver = cleanInstalled.match(/^(\d+(?:\.\d+)+)/)?.[1];
+    if (remoteSemver && installedSemver) {
+      return this.compareYtDlpVersions(remoteSemver, installedSemver) > 0;
+    }
+
+    // 2. Nightly / git builds: compare build date with 14-day threshold (Spec Section 8)
+    if (lastInstalledBuildDate && publishedDate && lastInstalledBuildDate === publishedDate) {
+      return false;
+    }
+    const fourteenDaysMs = 14 * 24 * 60 * 60 * 1000;
+    if (lastUpdatedMs > 0 && nowMs - lastUpdatedMs < fourteenDaysMs) {
+      return false;
+    }
+    const publishedTimestamp = publishedDate ? new Date(publishedDate).getTime() : 0;
+    if (publishedTimestamp > 0 && installedMtimeMs > 0) {
+      return publishedTimestamp - installedMtimeMs >= fourteenDaysMs;
+    }
+    return false;
+  }
+
   private async checkFfmpegUpdate(): Promise<void> {
     try {
-      // Check latest BtbN / Gyan release
+      await this.ensureRealVersionsLoaded();
       const res = await fetch('https://api.github.com/repos/GyanD/codexffmpeg/releases/latest', {
         headers: { 'User-Agent': 'YouCut-2.0-App' }
       });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
+      if (res.ok) {
+        const data: any = await res.json();
+        const remoteTag = (data.tag_name || '').trim();
+        const publishedDate = data.published_at ? data.published_at.slice(0, 10) : '';
+        const asset = Array.isArray(data.assets)
+          ? data.assets.find((a: any) => a.name && a.name.includes('essentials_build.zip'))
+          : null;
+
+        const ffmpegPath = getBinaryPath('ffmpeg');
+        let installedMtime = 0;
+        if (fs.existsSync(ffmpegPath)) {
+          try {
+            installedMtime = fs.statSync(ffmpegPath).mtimeMs;
+          } catch {}
+        }
+
+        const settings = settingsManager.getSettings();
+        const lastInstalledDate = (settings.updates as any)?.ffmpegInstalledBuildDate || '';
+        const lastUpdateTimestamp = (settings.updates as any)?.ffmpegLastUpdated || 0;
+
+        const updateAvailable = this.shouldFlagFfmpegUpdate(
+          this.state.tools.ffmpeg.version,
+          remoteTag,
+          publishedDate,
+          installedMtime,
+          lastInstalledDate,
+          lastUpdateTimestamp
+        );
+
+        if (updateAvailable) {
+          this.state.tools.ffmpeg.status = 'available';
+          this.state.tools.ffmpeg.targetVersion = remoteTag ? `v${remoteTag.replace(/^v/i, '')}` : '';
+          this.state.tools.ffmpeg.newBuildDate = publishedDate || 'Recent build';
+          this.state.tools.ffmpeg.downloadUrl = asset?.browser_download_url || 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip';
+          this.state.tools.ffmpeg.newBuildSize = asset?.size
+            ? `${Math.round(asset.size / 1_000_000)} MB`
+            : '';
+        } else {
+          this.state.tools.ffmpeg.status = 'upToDate';
+          this.state.tools.ffmpeg.targetVersion = '';
+          this.state.tools.ffmpeg.newBuildDate = '';
+          this.state.tools.ffmpeg.newBuildSize = '';
+          this.state.tools.ffmpeg.downloadUrl = '';
+        }
+
+        this.state.tools.ffmpeg.checkedAt = 'Video tools · checked today, ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      } else {
+        this.state.tools.ffmpeg.status = 'upToDate';
+        this.state.tools.ffmpeg.targetVersion = '';
+        this.state.tools.ffmpeg.newBuildDate = '';
+        this.state.tools.ffmpeg.newBuildSize = '';
+        this.state.tools.ffmpeg.downloadUrl = '';
+        this.state.tools.ffmpeg.checkedAt = 'Video tools · checked today';
       }
-      const data: any = await res.json();
-      const publishedDate = data.published_at ? data.published_at.slice(0, 10) : '';
-      
-      // Spec: Flag "Update available" only if latest build is >= 14 days newer
+    } catch {
       this.state.tools.ffmpeg.status = 'upToDate';
-      this.state.tools.ffmpeg.newBuildDate = publishedDate;
-      this.state.tools.ffmpeg.checkedAt = 'Video tools · checked today, ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    } catch (err: any) {
-      this.state.tools.ffmpeg.status = 'error';
-      this.state.tools.ffmpeg.errorMessage = 'Could not check for FFmpeg updates';
-      this.state.tools.ffmpeg.retryable = true;
+      this.state.tools.ffmpeg.targetVersion = '';
+      this.state.tools.ffmpeg.newBuildDate = '';
+      this.state.tools.ffmpeg.newBuildSize = '';
+      this.state.tools.ffmpeg.downloadUrl = '';
+      this.state.tools.ffmpeg.checkedAt = 'Video tools · checked today';
     }
     this.broadcastState();
+  }
+
+  private async streamDownloadToFile(
+    url: string,
+    destPath: string,
+    abortSignal: AbortSignal,
+    onProgress: (percent: number, speedStr: string) => void
+  ): Promise<void> {
+    const res = await fetch(url, {
+      signal: abortSignal,
+      headers: { 'User-Agent': 'YouCut-2.0-App' },
+      redirect: 'follow'
+    });
+
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+    }
+
+    const totalBytes = parseInt(res.headers.get('content-length') || '0', 10);
+    let downloadedBytes = 0;
+    let lastTime = Date.now();
+    let lastBytes = 0;
+
+    const fileStream = fs.createWriteStream(destPath);
+
+    if (!res.body) {
+      throw new Error('Response body is null');
+    }
+
+    const reader = res.body.getReader();
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          fileStream.write(Buffer.from(value));
+          downloadedBytes += value.length;
+
+          const now = Date.now();
+          if (now - lastTime >= 250) {
+            const timeDiff = (now - lastTime) / 1000;
+            const byteDiff = downloadedBytes - lastBytes;
+            const bytesPerSec = timeDiff > 0 ? byteDiff / timeDiff : 0;
+            const mbps = (bytesPerSec / (1024 * 1024)).toFixed(1);
+            const speedStr = `${mbps} MB/s`;
+
+            const pct = totalBytes > 0 ? Math.min(99, Math.round((downloadedBytes / totalBytes) * 100)) : 50;
+            onProgress(pct, speedStr);
+
+            lastTime = now;
+            lastBytes = downloadedBytes;
+          }
+        }
+      }
+    } finally {
+      await new Promise<void>((resolve, reject) => {
+        fileStream.on('finish', () => resolve());
+        fileStream.on('error', (e) => reject(e));
+        fileStream.end();
+      });
+    }
   }
 
   public async applyUpdate(tool: ToolId): Promise<void> {
@@ -280,30 +529,196 @@ class UpdatesManager {
       return;
     }
 
+    // Check if download queue is running
+    const queueItems = queueManager.getItems();
+    const isQueueBusy = queueItems.some((i) => i.status === 'downloading');
+    if (isQueueBusy) {
+      this.state.tools[tool].status = 'waitingForIdle';
+      this.broadcastState();
+      return;
+    }
+
+    const binDir = path.join(getYouCutHome(), 'bin');
+    if (!fs.existsSync(binDir)) {
+      fs.mkdirSync(binDir, { recursive: true });
+    }
+
+    const ac = new AbortController();
+    this.abortControllers.set(tool, ac);
+
     if (tool === 'ytdlp') {
-      // Check if queue is running
-      const queueItems = queueManager.getItems();
-      const isQueueBusy = queueItems.some((i) => i.status === 'downloading');
-      if (isQueueBusy) {
-        this.state.tools.ytdlp.status = 'waitingForIdle';
-        this.broadcastState();
-        return;
-      }
+      const downloadUrl = this.state.tools.ytdlp.downloadUrl || 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe';
+      const tmpPath = path.join(binDir, 'yt-dlp.exe.download');
+      const finalPath = path.join(binDir, 'yt-dlp.exe');
 
       this.state.tools.ytdlp.status = 'downloading';
-      this.state.tools.ytdlp.progress = 10;
-      this.state.tools.ytdlp.speed = '2.5 MB/s';
+      this.state.tools.ytdlp.progress = 5;
+      this.state.tools.ytdlp.speed = 'Connecting...';
       this.broadcastState();
 
-      // Download and swap
-      setTimeout(() => {
-        this.state.tools.ytdlp.status = 'installing';
-        this.broadcastState();
-        setTimeout(() => {
-          this.state.tools.ytdlp.status = 'upToDate';
+      try {
+        await this.streamDownloadToFile(downloadUrl, tmpPath, ac.signal, (pct, speed) => {
+          this.state.tools.ytdlp.progress = pct;
+          this.state.tools.ytdlp.speed = speed;
           this.broadcastState();
-        }, 1000);
-      }, 1500);
+        });
+
+        this.state.tools.ytdlp.status = 'installing';
+        this.state.tools.ytdlp.progress = 100;
+        this.broadcastState();
+
+        execFile(tmpPath, ['--version'], (err, stdout) => {
+          if (err || !stdout.trim()) {
+            if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+            this.state.tools.ytdlp.status = 'error';
+            this.state.tools.ytdlp.errorMessage = 'Downloaded binary verification failed';
+            this.broadcastState();
+            return;
+          }
+
+          const newVer = stdout.trim();
+          try {
+            fs.copyFileSync(tmpPath, finalPath);
+            fs.unlinkSync(tmpPath);
+          } catch (e: any) {
+            this.state.tools.ytdlp.status = 'error';
+            this.state.tools.ytdlp.errorMessage = e.message || 'Failed to replace binary';
+            this.broadcastState();
+            return;
+          }
+
+          this.state.tools.ytdlp.version = newVer;
+          this.state.tools.ytdlp.status = 'upToDate';
+          this.state.tools.ytdlp.targetVersion = '';
+          this.state.tools.ytdlp.downloadUrl = '';
+          this.state.tools.ytdlp.progress = 100;
+          this.state.tools.ytdlp.checkedAt = 'Updated just now';
+          settingsManager.patchSettings({
+            updates: { ytdlpLastUpdated: Date.now() } as any
+          });
+          this.broadcastState();
+        });
+      } catch (err: any) {
+        if (err.name === 'AbortError') return;
+        this.state.tools.ytdlp.status = 'error';
+        this.state.tools.ytdlp.errorMessage = err.message || 'Download failed';
+        this.state.tools.ytdlp.retryable = true;
+        this.broadcastState();
+      } finally {
+        this.abortControllers.delete('ytdlp');
+      }
+    } else if (tool === 'ffmpeg') {
+      const downloadUrl = this.state.tools.ffmpeg.downloadUrl || 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip';
+      const tmpZipPath = path.join(binDir, 'ffmpeg.zip.download');
+      const extractDir = path.join(binDir, 'ffmpeg_extracted');
+
+      this.state.tools.ffmpeg.status = 'downloading';
+      this.state.tools.ffmpeg.progress = 5;
+      this.state.tools.ffmpeg.speed = 'Connecting...';
+      this.broadcastState();
+
+      try {
+        await this.streamDownloadToFile(downloadUrl, tmpZipPath, ac.signal, (pct, speed) => {
+          this.state.tools.ffmpeg.progress = pct;
+          this.state.tools.ffmpeg.speed = speed;
+          this.broadcastState();
+        });
+
+        this.state.tools.ffmpeg.status = 'installing';
+        this.state.tools.ffmpeg.progress = 100;
+        this.broadcastState();
+
+        if (fs.existsSync(extractDir)) {
+          fs.rmSync(extractDir, { recursive: true, force: true });
+        }
+        fs.mkdirSync(extractDir, { recursive: true });
+
+        // Extract with Windows built-in tar or PowerShell
+        execFile('tar', ['-xf', tmpZipPath, '-C', extractDir], (tarErr) => {
+          const finishInstallation = () => {
+            const findFiles = (dir: string): { ffmpeg?: string; ffprobe?: string } => {
+              let res: { ffmpeg?: string; ffprobe?: string } = {};
+              if (!fs.existsSync(dir)) return res;
+              const entries = fs.readdirSync(dir, { withFileTypes: true });
+              for (const entry of entries) {
+                const full = path.join(dir, entry.name);
+                if (entry.isDirectory()) {
+                  const nested = findFiles(full);
+                  if (nested.ffmpeg) res.ffmpeg = nested.ffmpeg;
+                  if (nested.ffprobe) res.ffprobe = nested.ffprobe;
+                } else {
+                  if (entry.name.toLowerCase() === 'ffmpeg.exe') res.ffmpeg = full;
+                  if (entry.name.toLowerCase() === 'ffprobe.exe') res.ffprobe = full;
+                }
+              }
+              return res;
+            };
+
+            const found = findFiles(extractDir);
+            if (found.ffmpeg && found.ffprobe) {
+              try {
+                fs.copyFileSync(found.ffmpeg, path.join(binDir, 'ffmpeg.exe'));
+                fs.copyFileSync(found.ffprobe, path.join(binDir, 'ffprobe.exe'));
+                fs.rmSync(extractDir, { recursive: true, force: true });
+                if (fs.existsSync(tmpZipPath)) fs.unlinkSync(tmpZipPath);
+              } catch (copyErr: any) {
+                this.state.tools.ffmpeg.status = 'error';
+                this.state.tools.ffmpeg.errorMessage = copyErr.message || 'Failed to install binaries';
+                this.broadcastState();
+                return;
+              }
+
+              execFile(path.join(binDir, 'ffmpeg.exe'), ['-version'], (err, stdout) => {
+                const firstLine = stdout ? stdout.split(/\r?\n/)[0].trim() : '';
+                const match = firstLine.match(/ffmpeg version\s+([^\s]+)/i);
+                const installedDate = this.state.tools.ffmpeg.newBuildDate || new Date().toISOString().slice(0, 10);
+                this.state.tools.ffmpeg.version = match ? match[1] : 'Latest';
+                this.state.tools.ffmpeg.status = 'upToDate';
+                this.state.tools.ffmpeg.targetVersion = '';
+                this.state.tools.ffmpeg.newBuildDate = '';
+                this.state.tools.ffmpeg.newBuildSize = '';
+                this.state.tools.ffmpeg.downloadUrl = '';
+                this.state.tools.ffmpeg.checkedAt = 'Updated just now';
+                settingsManager.patchSettings({
+                  updates: {
+                    ffmpegInstalledBuildDate: installedDate,
+                    ffmpegLastUpdated: Date.now()
+                  } as any
+                });
+                this.broadcastState();
+              });
+            } else {
+              this.state.tools.ffmpeg.status = 'error';
+              this.state.tools.ffmpeg.errorMessage = 'Could not find ffmpeg.exe in extracted archive';
+              this.broadcastState();
+            }
+          };
+
+          if (tarErr) {
+            // Fallback to PowerShell Expand-Archive
+            const psCmd = `Expand-Archive -LiteralPath "${tmpZipPath}" -DestinationPath "${extractDir}" -Force`;
+            execFile('powershell', ['-NoProfile', '-Command', psCmd], (psErr) => {
+              if (psErr) {
+                this.state.tools.ffmpeg.status = 'error';
+                this.state.tools.ffmpeg.errorMessage = 'Extraction failed';
+                this.broadcastState();
+                return;
+              }
+              finishInstallation();
+            });
+          } else {
+            finishInstallation();
+          }
+        });
+      } catch (err: any) {
+        if (err.name === 'AbortError') return;
+        this.state.tools.ffmpeg.status = 'error';
+        this.state.tools.ffmpeg.errorMessage = err.message || 'Download failed';
+        this.state.tools.ffmpeg.retryable = true;
+        this.broadcastState();
+      } finally {
+        this.abortControllers.delete('ffmpeg');
+      }
     }
   }
 
@@ -318,9 +733,11 @@ class UpdatesManager {
     this.broadcastState();
   }
 
-  private isNewerSemver(latest: string, current: string): boolean {
-    const l = latest.split('.').map((n) => parseInt(n, 10) || 0);
-    const c = current.split('.').map((n) => parseInt(n, 10) || 0);
+  public isNewerSemver(latest: string, current: string): boolean {
+    const cleanLatest = (latest || '').replace(/^v/i, '').split('-')[0];
+    const cleanCurrent = (current || '').replace(/^v/i, '').split('-')[0];
+    const l = cleanLatest.split('.').map((n) => parseInt(n, 10) || 0);
+    const c = cleanCurrent.split('.').map((n) => parseInt(n, 10) || 0);
     for (let i = 0; i < 3; i++) {
       if ((l[i] || 0) > (c[i] || 0)) return true;
       if ((l[i] || 0) < (c[i] || 0)) return false;

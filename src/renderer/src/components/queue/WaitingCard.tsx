@@ -19,13 +19,17 @@ export const WaitingCard: React.FC<WaitingCardProps> = ({
   dragHandleProps,
   className = ''
 }) => {
+  const isClip = Boolean(item.clip && (item.clip.endSec > item.clip.startSec || item.clip.startSec > 0));
+  const badgeDurationSec = isClip && item.clip
+    ? Math.max(0, item.clip.endSec - item.clip.startSec)
+    : item.durationSec;
   const clipLabel = item.clip
     ? `Clip ${secondsToMs(item.clip.startSec)} - ${secondsToMs(item.clip.endSec)}`
     : 'Full video';
 
   return (
     <div
-      className={`p-3.5 sm:p-4 rounded-[18px] bg-card border border-border-strong shadow-sm hover:border-border-muted transition-all flex items-center gap-3.5 ${className}`}
+      className={`p-3.5 sm:p-4 rounded-[18px] bg-card border border-border shadow-sm hover:border-border-strong transition-all flex flex-wrap sm:flex-nowrap items-center gap-3 min-w-0 ${className}`}
     >
       {/* Drag handle */}
       <button
@@ -58,9 +62,9 @@ export const WaitingCard: React.FC<WaitingCardProps> = ({
         ) : (
           <div className="w-full h-full bg-gradient-to-br from-surface to-surface-active" />
         )}
-        {item.durationSec > 0 && (
+        {badgeDurationSec > 0 && (
           <span className="absolute bottom-0.5 right-0.5 px-1 py-0.2 rounded-[3px] bg-black/80 text-[9px] font-mono text-white select-none">
-            {secondsToMs(item.durationSec)}
+            {secondsToMs(badgeDurationSec)}
           </span>
         )}
       </div>
@@ -88,15 +92,15 @@ export const WaitingCard: React.FC<WaitingCardProps> = ({
       </div>
 
       {/* Status & Actions (Right) */}
-      <div className="flex items-center gap-3 flex-none">
-        <span className="text-xs font-mono text-foreground-muted">
+      <div className="flex items-center gap-2.5 sm:gap-3 flex-none ml-auto">
+        <span className="text-xs font-mono text-foreground-muted whitespace-nowrap">
           Waiting · #{queueIndex + 1}
         </span>
 
         <button
           type="button"
           onClick={() => onStartNow(item.id)}
-          className="h-8 px-3 rounded-[8px] bg-transparent text-accent hover:bg-accent-tint text-xs font-semibold transition-colors"
+          className="h-8 px-3 rounded-[8px] bg-surface border border-border text-accent hover:bg-accent-tint text-xs font-semibold whitespace-nowrap transition-colors"
         >
           Start now
         </button>

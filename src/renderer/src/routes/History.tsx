@@ -1,5 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { useNavigation } from '../context/NavigationContext';
+import { formatBytes } from '../../../shared/format';
 import { Card } from '../components/Card';
 import { Button } from '../components/Button';
 import {
@@ -11,7 +13,10 @@ import {
   PlayIcon,
   YouTubeIcon,
   InstagramIcon,
-  FacebookIcon
+  FacebookIcon,
+  ChevronDownIcon,
+  CheckIcon,
+  RefreshCwIcon
 } from '../components/Icons';
 import { secondsToMs } from '../utils/time';
 
@@ -30,15 +35,61 @@ export interface HistoryRecord {
   isFullVideo: boolean;
   startSec?: number;
   endSec?: number;
+  groupId?: string;
+  groupTitle?: string;
+  indexInGroup?: number;
+  totalInGroup?: number;
 }
 
+interface HistoryGroup {
+  groupId: string;
+  groupTitle: string;
+  platform: 'youtube' | 'instagram' | 'facebook';
+  format: string;
+  quality: string;
+  items: HistoryRecord[];
+  totalSizeBytes: number;
+  downloadedAt: number;
+  folderPath: string;
+}
+
+type PlatformFilter = 'all' | 'youtube' | 'instagram' | 'facebook';
+
+const PLATFORM_STYLES: Record<
+  'youtube' | 'instagram' | 'facebook',
+  { label: string; bg: string; text: string; icon: React.ComponentType<{ size?: number; className?: string }> }
+> = {
+  youtube: {
+    label: 'YouTube',
+    bg: 'bg-[var(--accent-youtube-tint)]',
+    text: 'text-[var(--accent-youtube-tint-text)]',
+    icon: YouTubeIcon
+  },
+  instagram: {
+    label: 'Instagram',
+    bg: 'bg-[var(--accent-instagram-tint)]',
+    text: 'text-[var(--accent-instagram-tint-text)]',
+    icon: InstagramIcon
+  },
+  facebook: {
+    label: 'Facebook',
+    bg: 'bg-[var(--accent-facebook-tint)]',
+    text: 'text-[var(--accent-facebook-tint-text)]',
+    icon: FacebookIcon
+  }
+};
+
 export const HistoryRoute: React.FC = () => {
-  const { navigate, showToast } = useNavigation();
+  const { currentRoute, navigate, showToast } = useNavigation();
+  const prefersReducedMotion = useReducedMotion();
   const [historyItems, setHistoryItems] = useState<HistoryRecord[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
-  const [platformFilter, setPlatformFilter] = useState<'all' | 'youtube' | 'instagram' | 'facebook'>('all');
+  const [platformFilter, setPlatformFilter] = useState<PlatformFilter>('all');
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [isRefreshing, setIsRefreshing] = useState(false);
 
   const loadHistory = async () => {
+    setIsRefreshing(true);
     try {
       if (typeof window !== 'undefined' && window.api?.getHistory) {
         const records = await window.api.getHistory();
@@ -46,12 +97,33 @@ export const HistoryRoute: React.FC = () => {
       }
     } catch (err) {
       console.error('[History] Failed to load history:', err);
+    } finally {
+      setTimeout(() => setIsRefreshing(false), 260);
     }
   };
 
   useEffect(() => {
     loadHistory();
+
+    const unsub = window.api?.onHistoryUpdated?.(() => {
+      loadHistory();
+    });
+
+    const handleFocus = () => loadHistory();
+    window.addEventListener('focus', handleFocus);
+
+    return () => {
+      unsub?.();
+      window.removeEventListener('focus', handleFocus);
+    };
   }, []);
+
+  // Reload history automatically whenever user navigates to the History tab
+  useEffect(() => {
+    if (currentRoute === 'history') {
+      loadHistory();
+    }
+  }, [currentRoute]);
 
   const handleClearHistory = async () => {
     try {
@@ -77,6 +149,20 @@ export const HistoryRoute: React.FC = () => {
     }
   };
 
+  const handleRemoveGroup = async (ids: string[]) => {
+    try {
+      for (const id of ids) {
+        if (window.api?.removeHistoryItem) {
+          await window.api.removeHistoryItem(id);
+        }
+      }
+      setHistoryItems((prev) => prev.filter((i) => !ids.includes(i.id)));
+      showToast('Playlist removed from history', 'info');
+    } catch {
+      showToast('Failed to remove playlist from history', 'error');
+    }
+  };
+
   const handleShowInFolder = async (filePath: string) => {
     try {
       if (window.api?.openFolder) {
@@ -99,10 +185,11 @@ export const HistoryRoute: React.FC = () => {
     }
   };
 
-  const formatBytes = (bytes: number): string => {
-    if (!bytes || bytes <= 0) return '0 MB';
-    const mb = bytes / (1024 * 1024);
-    return `${mb.toFixed(1)} MB`;
+  const toggleGroupCollapse = (groupId: string) => {
+    setCollapsedGroups((prev) => ({
+      ...prev,
+      [groupId]: !prev[groupId]
+    }));
   };
 
   const formatDate = (timestamp: number): string => {
@@ -116,178 +203,668 @@ export const HistoryRoute: React.FC = () => {
     });
   };
 
-  const getPlatformIcon = (platform: string) => {
-    if (platform === 'youtube') return <YouTubeIcon size={14} className="text-[#FF8C7E]" />;
-    if (platform === 'instagram') return <InstagramIcon size={14} className="text-[#F28BB8]" />;
-    return <FacebookIcon size={14} className="text-[#8DB4FF]" />;
+  const formatFileNamePreview = (filePath: string): string => {
+    if (!filePath) return '—';
+    const parts = filePath.split(/[/\\]/).filter(Boolean);
+    if (parts.length <= 3) return filePath;
+    return `...\\${parts.slice(-3).join('\\')}`;
   };
 
-  const filteredItems = historyItems.filter((item) => {
-    const matchesQuery =
-      item.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      item.url.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesPlatform = platformFilter === 'all' || item.platform === platformFilter;
-    return matchesQuery && matchesPlatform;
-  });
+  // Summary metrics derived from existing history records (read-only)
+  const summaryStats = useMemo(() => {
+    const totalBytes = historyItems.reduce((sum, item) => sum + (item.fileSizeBytes || 0), 0);
+    const playlistIds = new Set(historyItems.map((i) => i.groupId).filter(Boolean));
+    const latestTimestamp = historyItems.reduce((max, item) => Math.max(max, item.downloadedAt || 0), 0);
+
+    const platformCounts: Record<PlatformFilter, number> = {
+      all: historyItems.length,
+      youtube: 0,
+      instagram: 0,
+      facebook: 0
+    };
+    for (const item of historyItems) {
+      if (item.platform in platformCounts) {
+        platformCounts[item.platform]++;
+      }
+    }
+
+    return {
+      totalDownloads: historyItems.length,
+      playlistCount: playlistIds.size,
+      totalSizeFormatted: totalBytes > 0 ? formatBytes(totalBytes) : '0 MB',
+      latestFormatted: latestTimestamp > 0 ? formatDate(latestTimestamp) : '—',
+      platformCounts
+    };
+  }, [historyItems]);
+
+  // Filter items
+  const filteredItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return historyItems.filter((item) => {
+      const matchesQuery =
+        !q ||
+        item.title.toLowerCase().includes(q) ||
+        item.url.toLowerCase().includes(q) ||
+        (item.groupTitle && item.groupTitle.toLowerCase().includes(q));
+      const matchesPlatform = platformFilter === 'all' || item.platform === platformFilter;
+      return matchesQuery && matchesPlatform;
+    });
+  }, [historyItems, searchQuery, platformFilter]);
+
+  // Group items: assemble playlists/shorts into HistoryGroup and keep standalone items separate
+  const groupedEntries = useMemo(() => {
+    type HistoryEntry =
+      | { type: 'single'; record: HistoryRecord }
+      | { type: 'group'; group: HistoryGroup };
+
+    const entries: HistoryEntry[] = [];
+    const groupMap = new Map<string, HistoryGroup>();
+
+    for (const item of filteredItems) {
+      if (item.groupId) {
+        if (!groupMap.has(item.groupId)) {
+          let dir = '';
+          if (item.filePath) {
+            const parts = item.filePath.split(/[/\\]/);
+            parts.pop();
+            dir = parts.join('\\');
+          }
+          const group: HistoryGroup = {
+            groupId: item.groupId,
+            groupTitle: item.groupTitle || 'Playlist',
+            platform: item.platform,
+            format: item.format,
+            quality: item.quality,
+            items: [item],
+            totalSizeBytes: item.fileSizeBytes || 0,
+            downloadedAt: item.downloadedAt,
+            folderPath: dir || item.filePath
+          };
+          groupMap.set(item.groupId, group);
+          entries.push({ type: 'group', group });
+        } else {
+          const group = groupMap.get(item.groupId)!;
+          group.items.push(item);
+          group.totalSizeBytes += item.fileSizeBytes || 0;
+          if (item.downloadedAt > group.downloadedAt) {
+            group.downloadedAt = item.downloadedAt;
+          }
+        }
+      } else {
+        entries.push({ type: 'single', record: item });
+      }
+    }
+
+    // Order playlist children cleanly in ascending track order
+    for (const group of groupMap.values()) {
+      group.items.sort((a, b) => {
+        const ai = a.indexInGroup ?? Number.MAX_SAFE_INTEGER;
+        const bi = b.indexInGroup ?? Number.MAX_SAFE_INTEGER;
+        if (ai !== bi) return ai - bi;
+        return a.downloadedAt - b.downloadedAt;
+      });
+    }
+
+    return entries;
+  }, [filteredItems]);
+
+  const hasActiveFilters = searchQuery.trim().length > 0 || platformFilter !== 'all';
 
   return (
-    <div className="flex-1 flex flex-col gap-6 p-8 overflow-y-auto max-w-5xl mx-auto w-full box-border">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex flex-col gap-1">
-          <div className="flex items-center gap-3">
-            <h1 className="font-display text-2xl font-bold tracking-tight text-foreground">
-              Download History
-            </h1>
-            <span className="px-2.5 py-0.5 rounded-full bg-[#1B1E27] text-foreground-subtle text-xs font-semibold">
-              {historyItems.length} {historyItems.length === 1 ? 'download' : 'downloads'}
-            </span>
-          </div>
-          <p className="text-foreground-muted text-xs">
-            Review completed clips, check file sizes, and jump directly to files on disk.
-          </p>
-        </div>
-
-        <Button
-          variant="secondary"
-          size="md"
-          disabled={historyItems.length === 0}
-          onClick={handleClearHistory}
-          className="flex items-center gap-2"
-        >
-          <TrashIcon size={14} />
-          <span>Clear history</span>
-        </Button>
-      </div>
-
-      {/* Search and Filters Bar */}
-      <div className="flex items-center gap-3">
-        <label className="flex-1 h-11 box-border flex items-center gap-3 px-3.5 rounded-[12px] bg-[#14161D] border border-border-strong focus-within:border-accent transition-colors">
-          <SearchIcon size={16} className="text-foreground-muted flex-none" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search downloads by title or URL..."
-            className="flex-1 bg-transparent border-0 outline-none text-foreground font-sans text-[13px] placeholder-foreground-muted"
-          />
-        </label>
-
-        <div className="flex items-center p-1 rounded-[12px] bg-[#0F1116] border border-border">
-          {(['all', 'youtube', 'instagram', 'facebook'] as const).map((filter) => (
-            <button
-              key={filter}
-              type="button"
-              onClick={() => setPlatformFilter(filter)}
-              className={`h-9 px-3 rounded-[10px] text-xs font-semibold capitalize transition-all ${
-                platformFilter === filter
-                  ? 'bg-accent text-[#1A0805] shadow-sm'
-                  : 'text-foreground-muted hover:text-foreground'
-              }`}
-            >
-              {filter === 'all' ? 'All' : filter}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* History Items or Empty State */}
-      {filteredItems.length === 0 ? (
-        <Card className="p-12 bg-[#14161D] border-border-strong flex flex-col items-center justify-center text-center gap-4 my-auto">
-          <div className="w-14 h-14 rounded-full bg-[#1B1E27] flex items-center justify-center text-foreground-muted">
-            <HistoryIcon size={28} />
-          </div>
-          <div className="flex flex-col gap-1">
-            <h3 className="font-display font-semibold text-lg text-foreground">
-              No download history yet
-            </h3>
-            <p className="text-foreground-muted text-xs max-w-md leading-relaxed">
-              Videos and audio clips you download will appear here with one-click access to open their folders or play them.
+    <div className="flex-1 overflow-y-auto min-w-0 w-full">
+      <div className="max-w-5xl mx-auto w-full p-4 sm:p-6 lg:p-8 flex flex-col gap-5 box-border">
+        {/* Header */}
+        <div className="flex flex-none flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+          <div className="flex flex-col gap-1 min-w-0">
+            <div className="flex items-center flex-wrap gap-2.5 sm:gap-3">
+              <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
+                Download History
+              </h1>
+              <span className="px-3 py-0.5 rounded-full bg-surface border border-border text-foreground-subtle text-xs font-semibold select-none tabular-nums">
+                {summaryStats.totalDownloads} {summaryStats.totalDownloads === 1 ? 'download' : 'downloads'}
+              </span>
+            </div>
+            <p className="text-foreground-muted text-xs">
+              Review completed clips and playlists, check file sizes, and jump directly to files on disk.
             </p>
           </div>
-          <Button
-            variant="primary"
-            size="md"
-            onClick={() => navigate('youtube')}
-            className="flex items-center gap-2 mt-2"
-          >
-            <ScissorsIcon size={16} />
-            <span>Start Clipping</span>
-          </Button>
-        </Card>
-      ) : (
-        <div className="flex flex-col gap-3">
-          {filteredItems.map((item) => (
-            <Card
-              key={item.id}
-              className="p-5 bg-[#14161D] border-border-strong flex flex-col gap-3 shadow-sm hover:border-border-muted transition-colors"
+
+          <div className="flex items-center gap-2 flex-none">
+            <Button
+              variant="secondary"
+              size="md"
+              onClick={loadHistory}
+              className="flex items-center gap-1.5 whitespace-nowrap"
+              title="Refresh history"
             >
-              <div className="flex items-start justify-between gap-4">
-                <div className="flex flex-col gap-1 min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <span className="px-2 py-0.5 rounded-full bg-[#1B1E27] border border-border flex items-center gap-1.5 text-[11px] font-semibold text-foreground-subtle capitalize">
-                      {getPlatformIcon(item.platform)}
-                      <span>{item.platform}</span>
-                    </span>
-                    <span className="px-2 py-0.5 rounded bg-[#1B1E27] text-foreground-muted text-[11px] font-mono font-medium">
-                      {item.format} · {item.quality}
-                    </span>
-                    <span className="text-xs text-foreground-muted">
-                      {item.isFullVideo ? 'Full video' : `Clip ${secondsToMs(item.startSec || 0)} - ${secondsToMs(item.endSec || item.durationSeconds)}`}
-                    </span>
-                    <span className="text-xs text-foreground-muted font-mono">
-                      · {formatBytes(item.fileSizeBytes)}
-                    </span>
-                    <span className="text-[11px] text-foreground-muted ml-auto font-mono">
-                      {formatDate(item.downloadedAt)}
-                    </span>
-                  </div>
+              <RefreshCwIcon size={14} className={isRefreshing ? 'animate-spin' : ''} />
+              <span>Refresh</span>
+            </Button>
+            <Button
+              variant="ghost"
+              size="md"
+              disabled={historyItems.length === 0}
+              onClick={handleClearHistory}
+              className="flex items-center gap-1.5 text-foreground-muted hover:text-status-danger disabled:opacity-30 whitespace-nowrap"
+            >
+              <TrashIcon size={14} />
+              <span>Clear history</span>
+            </Button>
+          </div>
+        </div>
 
-                  <h3 className="font-display font-semibold text-sm text-foreground truncate mt-0.5" title={item.title}>
-                    {item.title}
-                  </h3>
-                </div>
-              </div>
+        {/* Overview KPI Strip */}
+        <Card className="flex-none p-4 sm:p-5 rounded-[18px] bg-card border-border shadow-sm">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 sm:gap-6">
+            <div className="flex flex-col min-w-0">
+              <span className="text-[11px] font-semibold text-foreground-muted tracking-wider select-none mb-1">
+                Downloads
+              </span>
+              <span className="font-display font-bold text-xl sm:text-2xl text-foreground tabular-nums truncate">
+                {summaryStats.totalDownloads}
+              </span>
+            </div>
 
-              <div className="flex items-center justify-between pt-1 border-t border-border-subtle mt-1">
-                <span className="text-[11px] font-mono text-foreground-muted truncate max-w-md" title={item.filePath}>
-                  {item.filePath}
-                </span>
+            <div className="flex flex-col min-w-0">
+              <span className="text-[11px] font-semibold text-foreground-muted tracking-wider select-none mb-1">
+                Playlists
+              </span>
+              <span className="font-display font-bold text-xl sm:text-2xl text-foreground tabular-nums truncate">
+                {summaryStats.playlistCount}
+              </span>
+            </div>
 
-                <div className="flex items-center gap-2">
+            <div className="flex flex-col min-w-0">
+              <span className="text-[11px] font-semibold text-foreground-muted tracking-wider select-none mb-1">
+                Total size
+              </span>
+              <span className="font-display font-bold text-xl sm:text-2xl text-foreground font-mono tabular-nums truncate">
+                {summaryStats.totalSizeFormatted}
+              </span>
+            </div>
+
+            <div className="flex flex-col min-w-0">
+              <span className="text-[11px] font-semibold text-foreground-muted tracking-wider select-none mb-1">
+                Latest
+              </span>
+              <span className="font-display font-semibold text-sm sm:text-base text-foreground tabular-nums truncate mt-1">
+                {summaryStats.latestFormatted}
+              </span>
+            </div>
+          </div>
+        </Card>
+
+        {/* Search & Platform Filter Bar */}
+        <div className="flex flex-none flex-col md:flex-row md:items-center gap-3 min-w-0">
+          <label className="flex-1 min-w-0 h-11 box-border flex items-center gap-2.5 px-3.5 rounded-[14px] bg-card border border-border hover:border-border-strong focus-within:border-accent transition-colors">
+            <SearchIcon size={16} className="text-foreground-muted flex-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search downloads by title, playlist, or URL..."
+              className="flex-1 min-w-0 bg-transparent border-0 outline-none text-foreground font-sans text-[13px] placeholder:text-foreground-subtle"
+              aria-label="Search download history"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear search"
+                title="Clear search"
+                className="w-6 h-6 rounded-full flex items-center justify-center text-foreground-muted hover:text-foreground hover:bg-surface transition-colors flex-none text-xs cursor-pointer"
+              >
+                ✕
+              </button>
+            )}
+          </label>
+
+          <div
+            role="tablist"
+            aria-label="Filter history by platform"
+            className="inline-flex flex-none self-start md:self-auto items-center gap-1 p-1 rounded-[14px] bg-inset border border-border-subtle max-w-full overflow-x-auto"
+          >
+            {(['all', 'youtube', 'instagram', 'facebook'] as const).map((filter) => {
+              const isSelected = platformFilter === filter;
+              const count = summaryStats.platformCounts[filter];
+              const label = filter === 'all' ? 'All' : PLATFORM_STYLES[filter].label;
+
+              return (
+                <button
+                  key={filter}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  onClick={() => setPlatformFilter(filter)}
+                  className={`relative h-9 px-3 rounded-[10px] text-xs font-medium flex items-center gap-1.5 whitespace-nowrap flex-none transition-colors select-none cursor-pointer ${
+                    isSelected
+                      ? 'text-foreground font-semibold'
+                      : 'text-foreground-muted hover:text-foreground'
+                  }`}
+                >
+                  {isSelected && (
+                    <motion.span
+                      layoutId="history-platform-pill"
+                      transition={prefersReducedMotion ? { duration: 0 } : { type: 'spring', stiffness: 450, damping: 34 }}
+                      className="absolute inset-0 rounded-[10px] bg-card border border-border-strong shadow-sm"
+                    />
+                  )}
+                  <span className="relative z-10">{label}</span>
+                  <span
+                    className={`relative z-10 text-[11px] font-mono tabular-nums px-1.5 rounded-full ${
+                      isSelected ? 'bg-surface text-foreground-subtle' : 'text-foreground-subtle/80'
+                    }`}
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* History Items or Empty State */}
+        {groupedEntries.length === 0 ? (
+          <Card className="p-12 rounded-[18px] bg-card border-border-strong flex flex-col items-center justify-center text-center gap-4 shadow-sm">
+            <div className="w-16 h-16 rounded-[14px] bg-surface border border-border flex items-center justify-center text-foreground-muted">
+              {hasActiveFilters ? <SearchIcon size={28} /> : <HistoryIcon size={30} />}
+            </div>
+            <div className="flex flex-col gap-1">
+              <h3 className="font-display font-semibold text-lg text-foreground">
+                {hasActiveFilters ? 'No matching downloads' : 'No download history yet'}
+              </h3>
+              <p className="text-foreground-muted text-xs max-w-md leading-relaxed">
+                {hasActiveFilters
+                  ? 'Try adjusting your search keywords or switching the platform filter back to All.'
+                  : 'Videos and audio clips you download will appear here with one-click access to open their folders or play them.'}
+              </p>
+            </div>
+            <div className="flex items-center gap-2.5 mt-1">
+              {hasActiveFilters ? (
+                <Button
+                  variant="secondary"
+                  size="md"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setPlatformFilter('all');
+                  }}
+                >
+                  Clear filters
+                </Button>
+              ) : (
+                <>
                   <Button
                     variant="secondary"
-                    size="sm"
-                    onClick={() => handleShowInFolder(item.filePath)}
-                    className="flex items-center gap-1.5"
+                    size="md"
+                    onClick={loadHistory}
+                    className="flex items-center gap-2"
                   >
-                    <FolderIcon size={12} />
-                    <span>Show in folder</span>
+                    <RefreshCwIcon size={14} />
+                    <span>Refresh</span>
                   </Button>
                   <Button
                     variant="primary"
-                    size="sm"
-                    onClick={() => handleOpenFile(item.filePath)}
-                    className="flex items-center gap-1.5"
+                    size="md"
+                    onClick={() => navigate('youtube')}
+                    className="flex items-center gap-2"
                   >
-                    <PlayIcon size={12} />
-                    <span>Play file</span>
+                    <ScissorsIcon size={16} />
+                    <span>Start Clipping</span>
                   </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => handleRemoveItem(item.id)}
-                    className="text-foreground-muted hover:text-status-error p-1.5"
-                    aria-label="Remove from history"
+                </>
+              )}
+            </div>
+          </Card>
+        ) : (
+          <div className="flex flex-col gap-3.5 pb-6">
+            {groupedEntries.map((entry, entryIdx) => {
+              if (entry.type === 'single') {
+                const item = entry.record;
+                const pStyle = PLATFORM_STYLES[item.platform] || PLATFORM_STYLES.youtube;
+                const PIcon = pStyle.icon;
+
+                return (
+                  <motion.div
+                    key={item.id}
+                    initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={
+                      prefersReducedMotion
+                        ? { duration: 0 }
+                        : { duration: 0.2, delay: Math.min(entryIdx, 6) * 0.03 }
+                    }
                   >
-                    <TrashIcon size={13} />
-                  </Button>
-                </div>
-              </div>
-            </Card>
-          ))}
-        </div>
-      )}
+                    <Card className="p-4 sm:p-5 bg-card border-border hover:border-border-strong flex flex-col gap-3 shadow-sm transition-colors rounded-[18px] group">
+                      <div className="flex items-start gap-3.5 min-w-0">
+                        {/* Platform Media Tile */}
+                        <div
+                          className={`w-11 h-11 rounded-[12px] ${pStyle.bg} ${pStyle.text} border border-border-subtle flex items-center justify-center flex-none transition-transform duration-150 group-hover:scale-[1.03]`}
+                          title={pStyle.label}
+                        >
+                          <PIcon size={20} />
+                        </div>
+
+                        {/* Title & Meta */}
+                        <div className="flex flex-col gap-1.5 min-w-0 flex-1">
+                          <div className="flex items-start justify-between gap-3 min-w-0">
+                            <h3
+                              className="font-display font-semibold text-[15px] text-foreground truncate min-w-0 leading-snug"
+                              title={item.title}
+                            >
+                              {item.title}
+                            </h3>
+                            <span className="text-[11px] text-foreground-subtle font-mono tabular-nums whitespace-nowrap flex-none pt-0.5">
+                              {formatDate(item.downloadedAt)}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center flex-wrap gap-1.5">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap ${pStyle.bg} ${pStyle.text}`}
+                            >
+                              <span>{pStyle.label}</span>
+                            </span>
+                            <span className="px-2 py-0.5 rounded-[6px] bg-chip-bg text-chip-text text-[11px] font-mono font-medium border border-border-subtle whitespace-nowrap">
+                              {item.format} · {item.quality}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-[6px] bg-surface text-foreground-muted text-[11px] whitespace-nowrap">
+                              {item.isFullVideo
+                                ? 'Full video'
+                                : `Clip ${secondsToMs(item.startSec || 0)} – ${secondsToMs(item.endSec || item.durationSeconds)}`}
+                            </span>
+                            <span className="text-xs text-foreground-muted font-mono tabular-nums whitespace-nowrap ml-0.5">
+                              {formatBytes(item.fileSizeBytes)}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Path & Action Bar */}
+                      <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 px-3 py-2 rounded-[12px] bg-inset border border-border-subtle">
+                        <div className="flex items-center gap-2 min-w-0 flex-1">
+                          <FolderIcon size={13} className="text-foreground-subtle flex-none" />
+                          <span
+                            className="text-[11.5px] font-mono text-foreground-muted truncate min-w-0"
+                            title={item.filePath}
+                          >
+                            {formatFileNamePreview(item.filePath)}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 flex-none ml-auto">
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => handleShowInFolder(item.filePath)}
+                            className="h-8 px-2.5 flex items-center gap-1.5 whitespace-nowrap text-xs"
+                          >
+                            <FolderIcon size={12} />
+                            <span>Show in folder</span>
+                          </Button>
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            onClick={() => handleOpenFile(item.filePath)}
+                            className="h-8 px-3 flex items-center gap-1.5 whitespace-nowrap text-xs"
+                          >
+                            <PlayIcon size={12} />
+                            <span>Play file</span>
+                          </Button>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveItem(item.id)}
+                            aria-label="Remove from history"
+                            title="Remove from history"
+                            className="w-8 h-8 rounded-[10px] flex items-center justify-center text-foreground-muted hover:text-status-danger hover:bg-status-dangerTint transition-colors cursor-pointer"
+                          >
+                            <TrashIcon size={13} />
+                          </button>
+                        </div>
+                      </div>
+                    </Card>
+                  </motion.div>
+                );
+              }
+
+              // Playlist / Shorts Group Card
+              const group = entry.group;
+              const pStyle = PLATFORM_STYLES[group.platform] || PLATFORM_STYLES.youtube;
+              const PIcon = pStyle.icon;
+              const isCollapsed = Boolean(collapsedGroups[group.groupId]);
+              const childIds = group.items.map((i) => i.id);
+
+              return (
+                <motion.div
+                  key={group.groupId}
+                  initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={
+                    prefersReducedMotion
+                      ? { duration: 0 }
+                      : { duration: 0.2, delay: Math.min(entryIdx, 6) * 0.03 }
+                  }
+                  className="rounded-[18px] bg-card border border-border hover:border-border-strong overflow-hidden shadow-sm transition-colors"
+                >
+                  {/* Clickable Playlist Group Header */}
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    aria-expanded={!isCollapsed}
+                    onClick={() => toggleGroupCollapse(group.groupId)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        toggleGroupCollapse(group.groupId);
+                      }
+                    }}
+                    className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 cursor-pointer select-none hover:bg-surface/30 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+                  >
+                    <div className="flex items-start gap-3.5 min-w-0 flex-1">
+                      {/* Layered Stack Icon */}
+                      <div className="w-11 h-11 rounded-[12px] bg-surface border border-border flex items-center justify-center text-foreground flex-none">
+                        <svg
+                          width="20"
+                          height="20"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        >
+                          <polygon points="12 2 2 7 12 12 22 7 12 2" />
+                          <polyline points="2 17 12 22 22 17" />
+                          <polyline points="2 12 12 17 22 12" />
+                        </svg>
+                      </div>
+
+                      {/* Title & Badges */}
+                      <div className="min-w-0 flex-1 flex flex-col gap-1">
+                        <div className="flex items-center justify-between gap-2 min-w-0">
+                          <h2
+                            className="font-display font-semibold text-base sm:text-[17px] text-foreground truncate min-w-0"
+                            title={group.groupTitle}
+                          >
+                            {group.groupTitle}
+                          </h2>
+                          <span className="lg:hidden px-2 py-0.5 rounded-full bg-status-successTint text-status-success text-[11px] font-semibold whitespace-nowrap flex-none">
+                            Finished
+                          </span>
+                        </div>
+
+                        <div className="flex items-center flex-wrap gap-1.5">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap ${pStyle.bg} ${pStyle.text}`}
+                          >
+                            <PIcon size={11} />
+                            <span>{pStyle.label}</span>
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-surface text-foreground-subtle text-[11px] font-medium border border-border-subtle whitespace-nowrap">
+                            Playlist
+                          </span>
+                          <span className="px-2 py-0.5 rounded-[6px] bg-chip-bg text-chip-text text-[11px] font-mono font-medium border border-border-subtle whitespace-nowrap">
+                            {group.format} · {group.quality}
+                          </span>
+                          <span className="hidden lg:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-status-successTint text-status-success text-[11px] font-semibold whitespace-nowrap">
+                            <CheckIcon size={11} strokeWidth={2.8} />
+                            <span>Finished</span>
+                          </span>
+                        </div>
+
+                        <div className="flex items-center flex-wrap gap-1.5 text-xs text-foreground-muted mt-0.5">
+                          <span className="tabular-nums">{group.items.length} downloaded</span>
+                          <span className="text-foreground-subtle">·</span>
+                          <span className="font-mono tabular-nums">{formatBytes(group.totalSizeBytes)}</span>
+                          <span className="text-foreground-subtle">·</span>
+                          <span className="font-mono tabular-nums">{formatDate(group.downloadedAt)}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Right Header Actions */}
+                    <div
+                      className="flex items-center gap-2 flex-none lg:justify-end"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleShowInFolder(group.folderPath)}
+                        aria-label="Open playlist folder"
+                        title="Open playlist folder"
+                        className="h-9 px-3 rounded-[10px] bg-surface border border-border text-foreground hover:bg-surface-hover hover:border-border-strong transition-colors flex items-center gap-1.5 text-xs font-medium whitespace-nowrap cursor-pointer"
+                      >
+                        <FolderIcon size={13} />
+                        <span className="hidden sm:inline">Open folder</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveGroup(childIds)}
+                        aria-label="Remove entire playlist from history"
+                        title="Remove entire playlist from history"
+                        className="w-9 h-9 rounded-[10px] bg-surface border border-border text-foreground-muted hover:text-status-danger hover:bg-status-dangerTint hover:border-status-danger/30 transition-colors flex items-center justify-center cursor-pointer"
+                      >
+                        <TrashIcon size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleGroupCollapse(group.groupId)}
+                        aria-label={isCollapsed ? 'Expand playlist' : 'Collapse playlist'}
+                        title={isCollapsed ? 'Expand playlist' : 'Collapse playlist'}
+                        className="w-9 h-9 rounded-[10px] bg-surface border border-border text-foreground-muted hover:text-foreground hover:bg-surface-hover transition-colors flex items-center justify-center cursor-pointer"
+                      >
+                        <ChevronDownIcon
+                          size={15}
+                          className={`transition-transform duration-200 ${isCollapsed ? '' : 'rotate-180'}`}
+                        />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Subtle Success Accent Hairline */}
+                  <div className="px-4 sm:px-5">
+                    <div className="w-full h-[2px] bg-status-success/45 rounded-full" />
+                  </div>
+
+                  {/* Smooth Expandable Child List */}
+                  <AnimatePresence initial={false}>
+                    {!isCollapsed && (
+                      <motion.div
+                        key="content"
+                        initial={prefersReducedMotion ? false : { height: 0, opacity: 0 }}
+                        animate={{ height: 'auto', opacity: 1 }}
+                        exit={prefersReducedMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                        transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.22, ease: 'easeOut' }}
+                        className="overflow-hidden"
+                      >
+                        <div className="p-4 sm:p-5 pt-3.5 flex flex-col gap-2.5">
+                          <div className="rounded-[14px] bg-inset border border-border-subtle overflow-hidden">
+                            {group.items.map((item, idx) => {
+                              const indexStr = (item.indexInGroup !== undefined ? item.indexInGroup + 1 : idx + 1)
+                                .toString()
+                                .padStart(2, '0');
+
+                              return (
+                                <div
+                                  key={item.id}
+                                  className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs border-b border-divider last:border-b-0 hover:bg-surface/65 transition-colors group/row"
+                                >
+                                  {/* Left: Index, Check & Title */}
+                                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                                    <span className="font-mono text-foreground-subtle w-5 flex-none text-right text-[11px] tabular-nums">
+                                      {indexStr}
+                                    </span>
+                                    <span className="text-status-success flex-none">
+                                      <CheckIcon size={13} strokeWidth={2.6} />
+                                    </span>
+                                    <span className="font-medium text-foreground truncate min-w-0" title={item.title}>
+                                      {item.title}
+                                    </span>
+                                  </div>
+
+                                  {/* Right: File Size, Done Pill, and Actions */}
+                                  <div className="flex items-center gap-2 sm:gap-2.5 flex-none">
+                                    <span className="font-mono text-foreground-muted text-[11px] tabular-nums whitespace-nowrap">
+                                      {formatBytes(item.fileSizeBytes)}
+                                    </span>
+                                    <span className="hidden sm:inline text-status-success font-semibold text-[11px] whitespace-nowrap">
+                                      Done
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleShowInFolder(item.filePath)}
+                                      aria-label="Show in folder"
+                                      title="Show in folder"
+                                      className="w-7 h-7 rounded-[8px] flex items-center justify-center text-foreground-muted hover:text-foreground hover:bg-surface transition-colors cursor-pointer"
+                                    >
+                                      <FolderIcon size={13} />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenFile(item.filePath)}
+                                      aria-label="Play file"
+                                      title="Play file"
+                                      className="w-7 h-7 rounded-[8px] flex items-center justify-center text-foreground-muted hover:text-accent hover:bg-accent-tint transition-colors cursor-pointer"
+                                    >
+                                      <PlayIcon size={13} />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRemoveItem(item.id)}
+                                      aria-label="Remove item"
+                                      title="Remove item"
+                                      className="w-7 h-7 rounded-[8px] flex items-center justify-center text-foreground-muted hover:text-status-danger hover:bg-status-dangerTint transition-all opacity-0 group-hover/row:opacity-100 focus:opacity-100 cursor-pointer"
+                                    >
+                                      <TrashIcon size={12} />
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          {/* Inset Footer */}
+                          <div className="flex items-center justify-between px-1 text-xs text-foreground-muted">
+                            <span className="tabular-nums">
+                              {group.items.length} {group.items.length === 1 ? 'video' : 'videos'} total
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => toggleGroupCollapse(group.groupId)}
+                              className="text-accent-tintText hover:underline font-medium cursor-pointer"
+                            >
+                              Show less
+                            </button>
+                          </div>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </motion.div>
+              );
+            })}
+          </div>
+        )}
+      </div>
     </div>
   );
 };

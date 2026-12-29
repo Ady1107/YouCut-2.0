@@ -45,7 +45,7 @@ export interface FetchedVideo {
 }
 
 export const YouTubeRoute: React.FC = () => {
-  const { params, navigate, setStatus, showToast } = useNavigation();
+  const { currentRoute, params, navigate, setStatus, showToast } = useNavigation();
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const timelineTrackRef = useRef<HTMLDivElement>(null);
   const isSelectionPlayingRef = useRef(false);
@@ -98,6 +98,15 @@ export const YouTubeRoute: React.FC = () => {
   const endSec = isNaN(parsedEnd) ? totalDuration : parsedEnd;
   const clipDuration = endSec - startSec;
   const isRangeValid = isFullVideo || (clipDuration >= 1 && startSec >= 0 && endSec <= totalDuration);
+
+  // Auto-pause video when switching away from the YouTube route or to the Playlist sub-tab
+  useEffect(() => {
+    if (currentRoute !== 'youtube' || activeSubTab !== 'video') {
+      isSelectionPlayingRef.current = false;
+      setIsPlaying(false);
+      sendPlayerCommand('pauseVideo');
+    }
+  }, [currentRoute, activeSubTab]);
   const [duplicateRecord, setDuplicateRecord] = useState<any | null>(null);
 
   useEffect(() => {
@@ -674,9 +683,14 @@ export const YouTubeRoute: React.FC = () => {
     };
 
     if (window.api && window.api.addToQueue) {
-      await window.api.addToQueue(item);
-      // Immediately navigate to queue tab per user request (no toast popup)
-      navigate('queue');
+      try {
+        await window.api.addToQueue(item);
+        // Immediately navigate to queue tab per user request (no toast popup)
+        navigate('queue');
+      } catch (err: any) {
+        const msg = err?.message?.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '') || 'Could not add item to queue';
+        showToast(msg, 'error');
+      }
     } else {
       showToast('Queue API not available. Please restart the app.', 'error');
     }
@@ -742,11 +756,22 @@ export const YouTubeRoute: React.FC = () => {
           />
 
           {isPlaylistLoading && (
-            <Card className="p-12 rounded-[18px] bg-card border-border-strong flex flex-col items-center justify-center gap-3">
-              <div className="w-8 h-8 border-3 border-accent border-t-transparent rounded-full animate-spin" />
-              <span className="text-xs font-medium text-foreground-muted">
-                Fetching playlist metadata...
-              </span>
+            <Card className="rounded-[18px] bg-card border-border overflow-hidden shadow-sm">
+              <div className="px-4 py-3 border-b border-divider flex items-center justify-between">
+                <div className="h-4 w-24 rounded bg-surface animate-pulse" />
+                <div className="h-7 w-40 rounded-full bg-surface animate-pulse" />
+              </div>
+              <div className="divide-y divide-divider">
+                {Array.from({ length: 8 }).map((_, i) => (
+                  <div key={i} className="flex items-center gap-3.5 px-4 h-[52px]">
+                    <div className="w-[18px] h-[18px] rounded-[5px] bg-surface animate-pulse flex-none" />
+                    <div className="w-6 h-3 rounded bg-surface animate-pulse flex-none" />
+                    <div className="w-16 h-9 rounded-[6px] bg-surface animate-pulse flex-none" />
+                    <div className="h-3.5 rounded bg-surface animate-pulse flex-1 max-w-[60%]" />
+                    <div className="w-10 h-3 rounded bg-surface animate-pulse flex-none ml-auto" />
+                  </div>
+                ))}
+              </div>
             </Card>
           )}
 
@@ -761,6 +786,7 @@ export const YouTubeRoute: React.FC = () => {
 
           {playlistInfo && !isPlaylistLoading && (
             <PlaylistView
+              key={playlistInfo.id}
               playlistInfo={playlistInfo}
               playlistUrl={playlistUrl}
               defaultSaveFolder={saveFolder}
@@ -812,18 +838,18 @@ export const YouTubeRoute: React.FC = () => {
         <PlaylistNoticeBanner onDismiss={() => setShowPlaylistNotice(false)} />
       )}
 
-      {/* Main 2-Column Grid */}
-      <div className="flex-1 flex gap-4 min-h-0">
+      {/* Main 2-Column Responsive Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_296px] xl:grid-cols-[minmax(0,1fr)_316px] gap-4 items-start min-w-0">
         {/* Left Column: Preview + Trim Cards */}
-        <div className="flex-1 flex flex-col gap-4 min-w-0">
+        <div className="flex flex-col gap-4 min-w-0">
           {/* Preview Card */}
-          <Card className="flex flex-col bg-[#14161D] border-border-strong p-4 gap-3">
-            <div className="flex items-center justify-between">
+          <Card className="flex flex-col bg-card border-border p-4 gap-3 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <span className="px-2.5 py-1 rounded-full bg-[#1B1E27] text-foreground-subtle text-xs font-semibold">
+                <span className="px-2.5 py-1 rounded-full bg-surface text-foreground-subtle text-xs font-semibold">
                   Preview
                 </span>
-                <span className="px-2.5 py-1 rounded-full bg-[#1B1E27] text-foreground-muted text-xs font-mono">
+                <span className="px-2.5 py-1 rounded-full bg-surface text-foreground-muted text-xs font-mono">
                   {videoInfo
                     ? `${videoInfo.isVertical ? 'Vertical Short' : '1080p'} · ${videoInfo.durationFormatted}`
                     : 'Waiting for video'}
@@ -836,7 +862,7 @@ export const YouTubeRoute: React.FC = () => {
             </div>
 
             {/* Viewport Frame */}
-            <div className="relative aspect-video w-full rounded-[14px] bg-[#0A0B0E] border border-border flex flex-col items-center justify-center overflow-hidden">
+            <div className="relative aspect-video w-full rounded-[14px] bg-inset border border-border flex flex-col items-center justify-center overflow-hidden">
               {isLoading ? (
                 <div className="flex flex-col items-center gap-3 text-center p-6">
                   <div className="w-10 h-10 border-2 border-accent border-t-transparent rounded-full animate-spin" />
@@ -845,7 +871,7 @@ export const YouTubeRoute: React.FC = () => {
                 </div>
               ) : fetchError ? (
                 <div className="flex flex-col items-center gap-3 text-center p-6 max-w-md">
-                  <div className="w-10 h-10 rounded-full bg-[#2A1B19] text-accent flex items-center justify-center font-bold">
+                  <div className="w-10 h-10 rounded-full bg-accent-tint text-accent flex items-center justify-center font-bold">
                     !
                   </div>
                   <div className="text-sm font-semibold text-foreground">Could not load video</div>
@@ -875,25 +901,25 @@ export const YouTubeRoute: React.FC = () => {
                 </div>
               ) : (
                 <div className="flex flex-col items-center gap-2 text-center p-6 max-w-sm">
-                  <div className="w-12 h-12 rounded-full bg-[#1B1E27] flex items-center justify-center text-foreground-muted">
+                  <div className="w-12 h-12 rounded-full bg-surface flex items-center justify-center text-foreground-muted">
                     <FilmIcon size={24} />
                   </div>
                   <div className="text-sm font-semibold text-foreground">No Video Loaded</div>
                   <div className="text-xs text-foreground-muted leading-relaxed">
-                    Paste a YouTube video or Shorts link in the bar above and click Fetch info to load player & timeline.
+                    Paste a YouTube video or Shorts link in the bar above and click Fetch info to load player &amp; timeline.
                   </div>
                 </div>
               )}
             </div>
 
             {/* Player Control Bar */}
-            <div className="flex items-center justify-between pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   disabled={!isVideoLoaded}
                   onClick={handleTogglePlay}
-                  className="w-9 h-9 rounded-full bg-accent text-[#1A0805] flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed hover:brightness-110 transition-all shadow-sm"
+                  className="w-9 h-9 rounded-full bg-accent text-onAccent flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed hover:brightness-110 transition-all shadow-sm"
                   aria-label="Play or Pause"
                 >
                   {isPlaying ? <PauseIcon size={16} /> : <PlayIcon size={16} className="ml-0.5" />}
@@ -902,7 +928,7 @@ export const YouTubeRoute: React.FC = () => {
                   type="button"
                   disabled={!isVideoLoaded}
                   onClick={() => handleSeekRelative(-5)}
-                  className="w-8 h-8 rounded-full bg-[#1B1E27] text-foreground-muted flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed hover:text-foreground transition-all"
+                  className="w-8 h-8 rounded-full bg-surface text-foreground-muted flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed hover:text-foreground transition-all"
                   aria-label="Rewind 5 seconds"
                 >
                   <Rewind5Icon size={16} />
@@ -911,12 +937,12 @@ export const YouTubeRoute: React.FC = () => {
                   type="button"
                   disabled={!isVideoLoaded}
                   onClick={() => handleSeekRelative(5)}
-                  className="w-8 h-8 rounded-full bg-[#1B1E27] text-foreground-muted flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed hover:text-foreground transition-all"
+                  className="w-8 h-8 rounded-full bg-surface text-foreground-muted flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed hover:text-foreground transition-all"
                   aria-label="Forward 5 seconds"
                 >
                   <Forward5Icon size={16} />
                 </button>
-                <div className="text-xs font-mono pl-2 text-foreground-muted select-none">
+                <div className="text-xs font-mono pl-1.5 text-foreground-muted select-none tabular-nums whitespace-nowrap">
                   <span className="font-bold text-foreground">{secondsToMs(playheadSec)}</span> / {videoInfo ? secondsToMs(totalDuration) : '00:00'}
                 </div>
               </div>
@@ -926,20 +952,20 @@ export const YouTubeRoute: React.FC = () => {
                 type="button"
                 disabled={!isVideoLoaded || isFullVideo}
                 onClick={handlePlaySelection}
-                className="h-8 px-4 rounded-full border border-accent text-accent bg-[#2A1B19]/30 text-xs font-semibold disabled:opacity-30 disabled:cursor-not-allowed hover:bg-accent hover:text-[#1A0805] transition-all"
+                className="h-8 px-4 rounded-full border border-accent text-accent-tintText bg-accent-tint/50 text-xs font-semibold whitespace-nowrap disabled:opacity-30 disabled:cursor-not-allowed hover:bg-accent hover:text-onAccent transition-all"
               >
                 Play selection
               </button>
 
-              <div className="flex items-center gap-2.5">
+              <div className="flex items-center gap-2">
                 {/* Speed Selector Dropdown */}
                 <div className="relative">
                   <button
                     type="button"
                     disabled={!isVideoLoaded}
                     onClick={() => setIsSpeedMenuOpen(!isSpeedMenuOpen)}
-                    className={`h-8 px-2.5 rounded-full bg-[#1B1E27] text-xs font-mono font-semibold flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed transition-all ${
-                      playbackSpeed !== 1 ? 'text-accent border border-accent/40 bg-accent/10' : 'text-foreground-muted hover:text-foreground'
+                    className={`h-8 px-2.5 rounded-full bg-surface text-xs font-mono font-semibold flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed transition-all ${
+                      playbackSpeed !== 1 ? 'text-accent border border-accent/40 bg-accent-tint' : 'text-foreground-muted hover:text-foreground'
                     }`}
                     title="Playback Speed"
                   >
@@ -948,7 +974,7 @@ export const YouTubeRoute: React.FC = () => {
                   </button>
 
                   {isSpeedMenuOpen && (
-                    <div className="absolute right-0 bottom-full mb-2 bg-[#14161D] border border-border-strong rounded-[10px] shadow-2xl p-1 flex flex-col gap-0.5 z-40 min-w-[95px]">
+                    <div className="absolute right-0 bottom-full mb-2 bg-card border border-border-strong rounded-[10px] shadow-2xl p-1 flex flex-col gap-0.5 z-40 min-w-[95px]">
                       {[0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map((spd) => (
                         <button
                           key={spd}
@@ -956,8 +982,8 @@ export const YouTubeRoute: React.FC = () => {
                           onClick={() => handleSetPlaybackSpeed(spd)}
                           className={`w-full text-left px-2.5 py-1.5 text-xs font-mono rounded-[6px] transition-colors ${
                             playbackSpeed === spd
-                              ? 'bg-accent text-[#1A0805] font-bold'
-                              : 'text-foreground-subtle hover:bg-[#1B1E27] hover:text-foreground'
+                              ? 'bg-accent text-onAccent font-bold'
+                              : 'text-foreground-subtle hover:bg-surface hover:text-foreground'
                           }`}
                         >
                           {spd}x {spd === 1 ? '(Normal)' : ''}
@@ -968,7 +994,7 @@ export const YouTubeRoute: React.FC = () => {
                 </div>
 
                 {/* Volume Button & Slider */}
-                <div className="flex items-center gap-1.5 bg-[#1B1E27] px-2 py-1 rounded-full border border-border-subtle">
+                <div className="flex items-center gap-1.5 bg-surface px-2 py-1 rounded-full border border-border-subtle">
                   <button
                     type="button"
                     disabled={!isVideoLoaded}
@@ -989,7 +1015,7 @@ export const YouTubeRoute: React.FC = () => {
                     disabled={!isVideoLoaded}
                     value={isMuted ? 0 : volume}
                     onChange={(e) => handleVolumeChange(Number(e.target.value))}
-                    className="w-16 h-1.5 accent-accent bg-[#0A0B0E] rounded-full cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                    className="w-14 sm:w-16 h-1.5 accent-accent bg-inset rounded-full cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                     title={`Volume: ${isMuted ? 0 : volume}%`}
                   />
                 </div>
@@ -1003,7 +1029,7 @@ export const YouTubeRoute: React.FC = () => {
                       iframeRef.current.requestFullscreen();
                     }
                   }}
-                  className="w-8 h-8 rounded-full bg-[#1B1E27] text-foreground-muted flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed hover:text-foreground transition-all"
+                  className="w-8 h-8 rounded-full bg-surface text-foreground-muted flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed hover:text-foreground transition-all"
                   aria-label="Fullscreen"
                   title="Fullscreen"
                 >
@@ -1014,24 +1040,24 @@ export const YouTubeRoute: React.FC = () => {
           </Card>
 
           {/* Trim Card */}
-          <Card className="flex flex-col bg-[#14161D] border-border-strong p-4 gap-4">
+          <Card className="flex flex-col bg-card border-border p-4 gap-4 min-w-0">
             {/* Trim Header */}
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-start justify-between gap-2.5">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
                   <h2 className="font-display font-bold text-base text-foreground">Trim your clip</h2>
-                  <span className="text-[11px] text-foreground-muted font-mono bg-[#1B1E27] px-2.5 py-0.5 rounded-full border border-border">
-                    <span className="text-accent font-bold">I</span> for In · <span className="text-accent font-bold">O</span> for Out · <span className="text-accent font-bold">Space</span> Play/Pause
+                  <span className="hidden xl:inline-flex items-center gap-1 text-[11px] text-foreground-muted font-mono bg-surface px-2.5 py-0.5 rounded-full border border-border whitespace-nowrap">
+                    <span className="text-accent font-bold">I</span> In · <span className="text-accent font-bold">O</span> Out · <span className="text-accent font-bold">Space</span> Play
                   </span>
                 </div>
                 <p className={`text-xs mt-0.5 ${isFullVideo ? 'text-accent font-medium' : 'text-foreground-muted'}`}>
                   {isFullVideo
                     ? 'Clipping is off. The whole video will be downloaded.'
-                    : 'Drag the handles as you watch or press I / O to set In / Out trim points.'}
+                    : 'Drag the handles as you watch. Only the selected part is downloaded.'}
                 </p>
               </div>
 
-              <div className="flex items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2 flex-none">
                 {/* Chapters Popover */}
                 {videoInfo && videoInfo.chapters && videoInfo.chapters.length > 0 && (
                   <ChaptersPopover
@@ -1048,7 +1074,7 @@ export const YouTubeRoute: React.FC = () => {
                 />
 
                 {/* Duration badge */}
-                <span className="px-3 py-1 rounded-full bg-[#1B1E27] text-foreground-subtle text-xs font-mono font-medium">
+                <span className="px-3 py-1 rounded-full bg-accent-tint/60 border border-accent/25 text-accent-tintText text-xs font-mono font-medium whitespace-nowrap">
                   {isFullVideo
                     ? `Full video · ${videoInfo ? videoInfo.durationFormatted : '00:00'}`
                     : `Clip ${secondsToMs(clipDuration)} of ${videoInfo ? videoInfo.durationFormatted : '00:00'}`}
@@ -1060,7 +1086,7 @@ export const YouTubeRoute: React.FC = () => {
             <div
               ref={timelineTrackRef}
               onClick={handleTimelineClick}
-              className={`relative h-20 rounded-[12px] bg-[#0A0B0E] border ${isFullVideo ? 'border-accent' : 'border-border'} flex flex-col justify-between p-2 select-none overflow-hidden transition-all cursor-pointer`}
+              className={`relative h-20 rounded-[12px] bg-inset border ${isFullVideo ? 'border-accent' : 'border-border'} flex flex-col justify-between p-2 select-none overflow-hidden transition-all cursor-pointer`}
             >
               {/* Ruler ticks top */}
               <div className="flex justify-between items-center text-[10px] font-mono text-foreground-muted opacity-60 px-2 pointer-events-none">
@@ -1072,7 +1098,7 @@ export const YouTubeRoute: React.FC = () => {
               </div>
 
               {/* Central Filmstrip track with selection handles */}
-              <div className="relative h-9 rounded-[8px] bg-[#12141A] border border-border-subtle flex items-center justify-center overflow-hidden">
+              <div className="relative h-9 rounded-[8px] bg-surface/60 border border-border-subtle flex items-center justify-center overflow-hidden">
                 {isFullVideo ? (
                   <div className="w-full h-full bg-accent/15 border-2 border-accent flex items-center justify-center rounded-[6px]">
                     <span className="text-[11px] font-semibold text-accent">Entire video selected ({videoInfo?.durationFormatted})</span>
@@ -1096,7 +1122,7 @@ export const YouTubeRoute: React.FC = () => {
                         }}
                         className="absolute -left-1.5 top-0 bottom-0 w-3 bg-accent rounded-l cursor-ew-resize hover:scale-110 active:scale-110 transition-transform shadow-md z-30"
                       >
-                        <div className="absolute -top-5 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-accent text-[#1A0805] text-[9px] font-mono font-bold whitespace-nowrap shadow select-none pointer-events-none">
+                        <div className="absolute -top-5 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-accent text-onAccent text-[9px] font-mono font-bold whitespace-nowrap shadow select-none pointer-events-none">
                           {secondsToMs(startSec)}
                         </div>
                       </div>
@@ -1110,7 +1136,7 @@ export const YouTubeRoute: React.FC = () => {
                         }}
                         className="absolute -right-1.5 top-0 bottom-0 w-3 bg-accent rounded-r cursor-ew-resize hover:scale-110 active:scale-110 transition-transform shadow-md z-30"
                       >
-                        <div className="absolute -top-5 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-accent text-[#1A0805] text-[9px] font-mono font-bold whitespace-nowrap shadow select-none pointer-events-none">
+                        <div className="absolute -top-5 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-accent text-onAccent text-[9px] font-mono font-bold whitespace-nowrap shadow select-none pointer-events-none">
                           {secondsToMs(endSec)}
                         </div>
                       </div>
@@ -1119,7 +1145,7 @@ export const YouTubeRoute: React.FC = () => {
                     {/* Playhead indicator line */}
                     {totalDuration > 0 && (
                       <div
-                        className="absolute top-0 bottom-0 w-0.5 bg-white shadow-xl pointer-events-none z-20"
+                        className="absolute top-0 bottom-0 w-0.5 bg-foreground shadow-xl pointer-events-none z-20"
                         style={{ left: `${(playheadSec / totalDuration) * 100}%` }}
                       >
                         <div
@@ -1128,7 +1154,7 @@ export const YouTubeRoute: React.FC = () => {
                             e.preventDefault();
                             setDraggingTarget('playhead');
                           }}
-                          className="w-3.5 h-3.5 rounded-full bg-white -ml-1.5 -top-1.5 absolute shadow-md cursor-grab active:cursor-grabbing pointer-events-auto hover:scale-125 transition-transform"
+                          className="w-3.5 h-3.5 rounded-full bg-foreground -ml-1.5 -top-1.5 absolute shadow-md cursor-grab active:cursor-grabbing pointer-events-auto hover:scale-125 transition-transform"
                         />
                       </div>
                     )}
@@ -1149,139 +1175,154 @@ export const YouTubeRoute: React.FC = () => {
             </div>
 
             {/* Start and End Cards */}
-            <div className={`grid grid-cols-2 gap-3 transition-opacity ${isFullVideo ? 'opacity-40 pointer-events-none' : ''}`}>
+            <div className={`grid grid-cols-1 sm:grid-cols-2 gap-3 transition-opacity ${isFullVideo ? 'opacity-40 pointer-events-none' : ''}`}>
               {/* START Card */}
-              <div className="p-3.5 rounded-[12px] bg-[#0F1116] border border-border flex flex-col gap-2">
+              <div className="p-3.5 rounded-[12px] bg-inset border border-border flex flex-col gap-2 min-w-0">
                 <div className="text-[11px] font-semibold text-foreground-muted tracking-wide flex items-center justify-between">
                   <span>START</span>
-                  <span className="text-[10px] text-foreground-muted/70 font-mono">{secondsToMs(startSec)}</span>
+                  <span className="text-[10px] text-foreground-muted/70 font-mono tabular-nums">{secondsToMs(startSec)}</span>
                 </div>
-                <input
-                  type="text"
-                  data-testid="start-time-input"
-                  value={isFullVideo ? '00:00:00' : startTime}
-                  disabled={isFullVideo || !isVideoLoaded}
-                  onChange={(e) => handleStartTimeInputChange(e.target.value)}
-                  onBlur={handleStartTimeBlur}
-                  className="font-mono text-2xl font-bold text-foreground bg-transparent border-0 outline-none p-0 focus:text-accent disabled:opacity-40"
-                />
-                <div className="flex items-center gap-2 pt-1">
-                  <button
-                    type="button"
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <input
+                    type="text"
+                    data-testid="start-time-input"
+                    value={isFullVideo ? '00:00:00' : startTime}
                     disabled={isFullVideo || !isVideoLoaded}
-                    onClick={() => handleAdjustTime('start', -1)}
-                    className="flex-1 h-8 rounded-[8px] bg-surface border border-border text-foreground-muted text-xs font-medium hover:text-foreground hover:bg-surface-hover transition-colors disabled:opacity-40"
-                  >
-                    -1s
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isFullVideo || !isVideoLoaded}
-                    onClick={() => handleAdjustTime('start', 1)}
-                    className="flex-1 h-8 rounded-[8px] bg-surface border border-border text-foreground-muted text-xs font-medium hover:text-foreground hover:bg-surface-hover transition-colors disabled:opacity-40"
-                  >
-                    +1s
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isFullVideo || !isVideoLoaded}
-                    onClick={() => handleUsePlayhead('start')}
-                    className="flex-1 h-8 rounded-[8px] bg-[var(--accent-tint)] text-[var(--accent-tint-text)] border border-accent/20 text-xs font-semibold hover:bg-accent hover:text-[#1A0805] transition-all disabled:opacity-40"
-                    title="Set start trim point to playhead (Shortcut: I)"
-                  >
-                    Use playhead (I)
-                  </button>
+                    onChange={(e) => handleStartTimeInputChange(e.target.value)}
+                    onBlur={handleStartTimeBlur}
+                    className="font-mono text-xl sm:text-2xl font-bold text-foreground bg-transparent border-0 outline-none p-0 w-28 min-w-0 focus:text-accent disabled:opacity-40 tabular-nums"
+                  />
+                  <div className="flex items-center gap-1.5 flex-none">
+                    <button
+                      type="button"
+                      disabled={isFullVideo || !isVideoLoaded}
+                      onClick={() => handleAdjustTime('start', -1)}
+                      className="h-8 px-2.5 rounded-[8px] bg-surface border border-border text-foreground-muted text-xs font-medium hover:text-foreground hover:bg-surface-hover transition-colors disabled:opacity-40"
+                    >
+                      -1s
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isFullVideo || !isVideoLoaded}
+                      onClick={() => handleAdjustTime('start', 1)}
+                      className="h-8 px-2.5 rounded-[8px] bg-surface border border-border text-foreground-muted text-xs font-medium hover:text-foreground hover:bg-surface-hover transition-colors disabled:opacity-40"
+                    >
+                      +1s
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isFullVideo || !isVideoLoaded}
+                      onClick={() => handleUsePlayhead('start')}
+                      className="h-8 px-2.5 rounded-[8px] bg-accent-tint text-accent-tintText border border-accent/25 text-xs font-semibold whitespace-nowrap hover:bg-accent hover:text-onAccent transition-all disabled:opacity-40"
+                      title="Set start trim point to playhead (Shortcut: I)"
+                    >
+                      Use playhead
+                    </button>
+                  </div>
                 </div>
               </div>
 
               {/* END Card */}
-              <div className="p-3.5 rounded-[12px] bg-[#0F1116] border border-border flex flex-col gap-2">
+              <div className="p-3.5 rounded-[12px] bg-inset border border-border flex flex-col gap-2 min-w-0">
                 <div className="text-[11px] font-semibold text-foreground-muted tracking-wide flex items-center justify-between">
                   <span>END</span>
-                  <span className="text-[10px] text-foreground-muted/70 font-mono">{secondsToMs(endSec)}</span>
+                  <span className="text-[10px] text-foreground-muted/70 font-mono tabular-nums">{secondsToMs(endSec)}</span>
                 </div>
-                <input
-                  type="text"
-                  data-testid="end-time-input"
-                  value={isFullVideo && videoInfo ? videoInfo.durationFormatted : endTime}
-                  disabled={isFullVideo || !isVideoLoaded}
-                  onChange={(e) => handleEndTimeInputChange(e.target.value)}
-                  onBlur={handleEndTimeBlur}
-                  className="font-mono text-2xl font-bold text-foreground bg-transparent border-0 outline-none p-0 focus:text-accent disabled:opacity-40"
-                />
-                <div className="flex items-center gap-2 pt-1">
-                  <button
-                    type="button"
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <input
+                    type="text"
+                    data-testid="end-time-input"
+                    value={isFullVideo && videoInfo ? videoInfo.durationFormatted : endTime}
                     disabled={isFullVideo || !isVideoLoaded}
-                    onClick={() => handleAdjustTime('end', -1)}
-                    className="flex-1 h-8 rounded-[8px] bg-surface border border-border text-foreground-muted text-xs font-medium hover:text-foreground hover:bg-surface-hover transition-colors disabled:opacity-40"
-                  >
-                    -1s
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isFullVideo || !isVideoLoaded}
-                    onClick={() => handleAdjustTime('end', 1)}
-                    className="flex-1 h-8 rounded-[8px] bg-surface border border-border text-foreground-muted text-xs font-medium hover:text-foreground hover:bg-surface-hover transition-colors disabled:opacity-40"
-                  >
-                    +1s
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isFullVideo || !isVideoLoaded}
-                    onClick={() => handleUsePlayhead('end')}
-                    className="flex-1 h-8 rounded-[8px] bg-[var(--accent-tint)] text-[var(--accent-tint-text)] border border-accent/20 text-xs font-semibold hover:bg-accent hover:text-[#1A0805] transition-all disabled:opacity-40"
-                    title="Set end trim point to playhead (Shortcut: O)"
-                  >
-                    Use playhead (O)
-                  </button>
+                    onChange={(e) => handleEndTimeInputChange(e.target.value)}
+                    onBlur={handleEndTimeBlur}
+                    className="font-mono text-xl sm:text-2xl font-bold text-foreground bg-transparent border-0 outline-none p-0 w-28 min-w-0 focus:text-accent disabled:opacity-40 tabular-nums"
+                  />
+                  <div className="flex items-center gap-1.5 flex-none">
+                    <button
+                      type="button"
+                      disabled={isFullVideo || !isVideoLoaded}
+                      onClick={() => handleAdjustTime('end', -1)}
+                      className="h-8 px-2.5 rounded-[8px] bg-surface border border-border text-foreground-muted text-xs font-medium hover:text-foreground hover:bg-surface-hover transition-colors disabled:opacity-40"
+                    >
+                      -1s
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isFullVideo || !isVideoLoaded}
+                      onClick={() => handleAdjustTime('end', 1)}
+                      className="h-8 px-2.5 rounded-[8px] bg-surface border border-border text-foreground-muted text-xs font-medium hover:text-foreground hover:bg-surface-hover transition-colors disabled:opacity-40"
+                    >
+                      +1s
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isFullVideo || !isVideoLoaded}
+                      onClick={() => handleUsePlayhead('end')}
+                      className="h-8 px-2.5 rounded-[8px] bg-accent-tint text-accent-tintText border border-accent/25 text-xs font-semibold whitespace-nowrap hover:bg-accent hover:text-onAccent transition-all disabled:opacity-40"
+                      title="Set end trim point to playhead (Shortcut: O)"
+                    >
+                      Use playhead
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
 
             {/* Presets Row & Frame Accurate Toggle */}
-            <div className="flex items-center justify-between pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
               {/* Presets */}
-              <div className={`flex items-center gap-1.5 transition-opacity ${isFullVideo || !isVideoLoaded ? 'opacity-40 pointer-events-none' : ''}`}>
+              <div className={`flex flex-wrap items-center gap-1.5 transition-opacity ${isFullVideo || !isVideoLoaded ? 'opacity-40 pointer-events-none' : ''}`}>
                 {['First 30s', 'First 60s', 'Middle 50%', 'Last 30s', 'Reset'].map((preset) => (
                   <button
                     key={preset}
                     type="button"
                     disabled={isFullVideo || !isVideoLoaded}
                     onClick={() => handleApplyPreset(preset)}
-                    className="h-7 px-2.5 rounded-[8px] bg-surface border border-border text-[11px] text-foreground-muted font-medium hover:text-foreground hover:bg-surface-hover hover:border-border-muted transition-all select-none disabled:opacity-40"
+                    className="h-8 px-3 rounded-full bg-surface border border-border text-[11.5px] text-foreground-muted font-medium hover:text-foreground hover:bg-surface-hover hover:border-border-muted whitespace-nowrap transition-all select-none disabled:opacity-40"
                   >
                     {preset}
                   </button>
                 ))}
               </div>
 
-              {/* Frame-accurate slower toggle + Cut Mode Pill */}
-              <div className="flex items-center gap-3">
-                <span className="px-2.5 py-0.5 rounded-[6px] bg-[#1B1E27] text-[10px] font-mono text-foreground-muted border border-border">
+              {/* Frame-accurate slower switch + Cut Mode Pill */}
+              <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+                <span className="px-2.5 py-0.5 rounded-[6px] bg-surface text-[10px] font-mono text-foreground-muted border border-border whitespace-nowrap">
                   {cutModeText}
                 </span>
 
-                <label className="flex items-center gap-2 cursor-pointer select-none">
-                  <span className="text-xs text-foreground-muted font-medium">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={frameAccurate}
+                  onClick={() => setFrameAccurate(!frameAccurate)}
+                  className="flex items-center gap-2 cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-full"
+                >
+                  <span
+                    className={`relative inline-flex h-[22px] w-10 items-center rounded-full transition-colors ${
+                      frameAccurate ? 'bg-accent' : 'bg-track'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${
+                        frameAccurate ? 'translate-x-[21px]' : 'translate-x-[3px]'
+                      }`}
+                    />
+                  </span>
+                  <span className="text-xs text-foreground-muted font-medium whitespace-nowrap">
                     Frame-accurate <span className="opacity-60">· slower</span>
                   </span>
-                  <input
-                    type="checkbox"
-                    checked={frameAccurate}
-                    onChange={(e) => setFrameAccurate(e.target.checked)}
-                    className="w-4 h-4 rounded bg-[#0F1116] border-border-strong text-accent focus:ring-0 focus:ring-offset-0 cursor-pointer"
-                  />
-                </label>
+                </button>
               </div>
             </div>
           </Card>
         </div>
 
         {/* Right Column: Info + Quality/Format + Save + Bottom Actions */}
-        <div className="w-[300px] flex-none flex flex-col gap-4">
+        <div className="flex flex-col gap-3.5 min-w-0">
           {/* Info Card */}
-          <Card className="flex flex-col bg-[#14161D] border-border-strong p-4 gap-2">
+          <Card className="flex flex-col bg-card border-border p-4 gap-1.5 min-w-0">
             <div className="flex items-center justify-between">
               <span className={`text-xs font-semibold ${videoInfo ? 'text-status-success' : 'text-foreground-muted'}`}>
                 {videoInfo ? `Video found · ${formatHumanDuration(videoInfo.duration)}` : 'Ready'}
@@ -1290,7 +1331,7 @@ export const YouTubeRoute: React.FC = () => {
             <h3 className="font-display font-semibold text-sm text-foreground line-clamp-2">
               {videoInfo ? videoInfo.title : 'No video loaded'}
             </h3>
-            <p className="text-xs text-foreground-muted">
+            <p className="text-xs text-foreground-muted truncate">
               {videoInfo
                 ? `${videoInfo.uploader} · YouTube`
                 : 'Paste a YouTube video or Shorts link to inspect formats and clip.'}
@@ -1298,13 +1339,14 @@ export const YouTubeRoute: React.FC = () => {
           </Card>
 
           {/* Quality and Format Card */}
-          <Card className="flex flex-col bg-[#14161D] border-border-strong p-4 gap-4">
-            <div className="text-xs font-semibold text-foreground-muted uppercase tracking-wider">
-              Quality and Format
-            </div>
+          <Card className="flex flex-col bg-card border-border p-4 gap-3.5 min-w-0">
+            <h3 className="font-display font-semibold text-[15px] text-foreground leading-none">
+              Quality and format
+            </h3>
 
             {/* Segmented Toggle: Video | Audio only */}
             <SegmentedToggle
+              fullWidth
               value={mediaType}
               onChange={handleMediaTypeChange}
               options={[
@@ -1315,21 +1357,21 @@ export const YouTubeRoute: React.FC = () => {
 
             {/* Quality Select Dropdown */}
             <div className="relative">
-              <div className="text-xs font-semibold text-foreground-muted mb-2 tracking-wide">
-                Quality
+              <div className="text-xs font-medium text-foreground-muted mb-1.5">
+                {mediaType === 'audio' ? 'Audio quality' : 'Quality'}
               </div>
               <button
                 type="button"
                 disabled={!isVideoLoaded}
                 onClick={() => setIsQualityDropdownOpen(!isQualityDropdownOpen)}
-                className="w-full h-11 rounded-[12px] border border-border-strong bg-[#0F1116] px-3 flex items-center justify-between text-[13px] text-foreground select-none disabled:opacity-40"
+                className="w-full h-10 rounded-[12px] border border-border-strong bg-inset px-3 flex items-center justify-between text-[13px] text-foreground select-none disabled:opacity-40"
               >
-                <span>{selectedResolution}</span>
-                <ChevronDownIcon size={16} className={`text-foreground-muted transition-transform ${isQualityDropdownOpen ? 'rotate-180' : ''}`} />
+                <span className="truncate">{selectedResolution}</span>
+                <ChevronDownIcon size={16} className={`text-foreground-muted flex-none transition-transform ${isQualityDropdownOpen ? 'rotate-180' : ''}`} />
               </button>
 
               {isQualityDropdownOpen && isVideoLoaded && (
-                <div className="absolute left-0 right-0 top-full mt-1 bg-[#14161D] border border-border-strong rounded-[12px] shadow-xl z-30 p-1 flex flex-col gap-0.5">
+                <div className="absolute left-0 right-0 top-full mt-1 bg-card border border-border-strong rounded-[12px] shadow-xl z-30 p-1 flex flex-col gap-0.5 max-h-56 overflow-y-auto">
                   {(mediaType === 'video'
                     ? (videoInfo?.availableResolutions || ['1080p', '720p', '480p'])
                     : ['320 kbps (High)', '256 kbps (Medium)', '192 kbps', '128 kbps (Standard)']
@@ -1341,7 +1383,7 @@ export const YouTubeRoute: React.FC = () => {
                         setSelectedResolution(res);
                         setIsQualityDropdownOpen(false);
                       }}
-                      className="w-full text-left px-3 py-2 text-xs rounded-[8px] hover:bg-[#1B1E27] text-foreground-subtle hover:text-foreground transition-colors"
+                      className="w-full text-left px-3 py-2 text-xs rounded-[8px] hover:bg-surface text-foreground-subtle hover:text-foreground transition-colors"
                     >
                       {res}
                     </button>
@@ -1352,10 +1394,10 @@ export const YouTubeRoute: React.FC = () => {
 
             {/* Format Chips */}
             <div>
-              <div className="text-xs font-semibold text-foreground-muted mb-2 tracking-wide">
-                Format
+              <div className="text-xs font-medium text-foreground-muted mb-1.5">
+                Output format
               </div>
-              <div className="flex items-center gap-2">
+              <div className="grid grid-cols-3 gap-2">
                 {mediaType === 'video' ? (
                   <>
                     <Chip
@@ -1410,10 +1452,10 @@ export const YouTubeRoute: React.FC = () => {
           </Card>
 
           {/* Save Card */}
-          <Card className="flex flex-col bg-[#14161D] border-border-strong p-4 gap-3">
-            <div className="text-xs font-semibold text-foreground-muted uppercase tracking-wider">
-              Save To
-            </div>
+          <Card className="flex flex-col bg-card border-border p-4 gap-3 min-w-0">
+            <h3 className="font-display font-semibold text-[15px] text-foreground leading-none">
+              Save
+            </h3>
 
             <Field
               label="File name"
@@ -1424,30 +1466,30 @@ export const YouTubeRoute: React.FC = () => {
             />
 
             <div>
-              <div className="text-xs font-semibold text-foreground-muted mb-2 tracking-wide">
+              <div className="text-xs font-medium text-foreground-muted mb-1.5">
                 Folder
               </div>
               <div className="flex items-center gap-2">
                 <div
                   title={saveFolder}
-                  className="flex-1 h-11 rounded-[12px] border border-border-strong bg-[#0F1116] px-3 flex items-center text-[12px] text-foreground-subtle font-mono truncate select-none"
+                  className="flex-1 min-w-0 h-10 rounded-[10px] border border-border-strong bg-inset px-3 flex items-center text-[12px] text-foreground-subtle font-mono select-text"
                 >
-                  {saveFolder}
+                  <span className="truncate">{saveFolder}</span>
                 </div>
                 <Button
                   variant="secondary"
-                  size="md"
+                  size="sm"
                   onClick={handleBrowseFolder}
-                  className="px-3"
+                  className="h-10 px-3.5 rounded-[10px] flex-none"
                 >
-                  <FolderIcon size={16} />
+                  Browse
                 </Button>
               </div>
             </div>
           </Card>
 
           {/* Summary Line */}
-          <div className="flex items-center justify-between px-1 text-xs select-none">
+          <div className="flex items-center justify-between px-1 text-xs select-none tabular-nums">
             <span className="text-foreground-subtle font-medium">
               {videoInfo
                 ? (isFullVideo
@@ -1462,7 +1504,7 @@ export const YouTubeRoute: React.FC = () => {
 
           {/* Duplicate Download Notice (A4) */}
           {duplicateRecord && (
-            <div className="mb-2 p-2.5 rounded-lg border border-border bg-card flex flex-col gap-1 text-[11px]">
+            <div className="p-2.5 rounded-lg border border-border bg-card flex flex-col gap-1 text-[11px]">
               <span className="text-foreground-muted">
                 You already downloaded this {isFullVideo ? 'video' : 'clip'} ({duplicateRecord.format} · {duplicateRecord.durationFormatted})
               </span>
@@ -1488,22 +1530,21 @@ export const YouTubeRoute: React.FC = () => {
 
           {/* Invalid Range Inline Notice (A3) */}
           {!isRangeValid && isVideoLoaded && (
-            <div className="text-[12px] text-danger font-medium text-center py-1">
+            <div className="text-[12px] text-status-danger font-medium text-center py-0.5">
               Clip duration must be at least 1s (End &gt; Start)
             </div>
           )}
 
-          {/* Pinned Action Buttons */}
-          <div className="flex flex-col gap-2 mt-auto pt-2">
+          {/* Side-by-Side Action Buttons (matches reference image) */}
+          <div className="flex items-center gap-2.5 pt-0.5">
             <Button
               variant="secondary"
               size="lg"
               disabled={!isVideoLoaded || !isRangeValid}
               onClick={handleAddToQueue}
-              className="w-full flex items-center justify-center gap-2"
+              className="h-12 px-3.5 rounded-[14px] text-[13.5px] flex-none"
             >
-              <QueueIcon size={18} />
-              <span>Add to queue</span>
+              Add to queue
             </Button>
 
             <Button
@@ -1511,10 +1552,10 @@ export const YouTubeRoute: React.FC = () => {
               size="lg"
               disabled={!isVideoLoaded || !isRangeValid}
               onClick={handleDownloadNow}
-              className="w-full flex items-center justify-center gap-2 font-bold"
+              className="h-12 px-4 rounded-[14px] flex-1 flex items-center justify-center gap-2 text-[14px] font-bold"
             >
-              <DownloadIcon size={18} />
-              <span>{isFullVideo ? 'Download full video' : 'Download clip'}</span>
+              <DownloadIcon size={17} strokeWidth={2.4} />
+              <span>{isFullVideo ? 'Download video' : 'Download clip'}</span>
             </Button>
           </div>
         </div>

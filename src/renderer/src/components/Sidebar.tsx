@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigation } from '../context/NavigationContext';
 import { useQueue } from '../context/QueueContext';
 import { RouteId } from '../types/routes';
@@ -17,12 +17,25 @@ import { StatusPill } from './Badge';
 export const Sidebar: React.FC = () => {
   const { currentRoute, navigate, status } = useNavigation();
   const { allUnfinishedCount } = useQueue();
+  const [hasAppUpdate, setHasAppUpdate] = useState(false);
+
+  useEffect(() => {
+    const sync = (st: any) => {
+      setHasAppUpdate(st?.tools?.youcut?.status === 'available');
+    };
+    window.api?.getUpdatesState?.().then(sync).catch(() => {});
+    const unsub = window.api?.onUpdatesState?.(sync);
+    return () => {
+      if (typeof unsub === 'function') unsub();
+    };
+  }, []);
 
   interface NavItem {
     id: RouteId;
     label: string;
     icon: React.ComponentType<{ size?: number; className?: string; strokeWidth?: number }>;
     badge?: number;
+    dot?: boolean;
   }
 
   const primaryItems: NavItem[] = [
@@ -38,7 +51,7 @@ export const Sidebar: React.FC = () => {
   const secondaryItems: NavItem[] = [
     { id: 'queue', label: 'Queue', icon: QueueIcon, badge: allUnfinishedCount },
     { id: 'history', label: 'History', icon: HistoryIcon },
-    { id: 'settings', label: 'Settings', icon: SettingsIcon }
+    { id: 'settings', label: 'Settings', icon: SettingsIcon, dot: hasAppUpdate }
   ];
 
   const renderNavButton = (item: NavItem) => {
@@ -53,8 +66,8 @@ export const Sidebar: React.FC = () => {
         onClick={() => navigate(item.id)}
         className={`w-full flex items-center gap-3 h-11 px-3.5 rounded-[12px] text-sm text-left transition-all select-none ${
           isActive
-            ? 'border border-[#2A2E3B] bg-[#1B1E27] text-foreground font-semibold shadow-sm'
-            : 'border border-transparent bg-transparent text-foreground-muted font-medium hover:text-foreground hover:bg-[#14161D]'
+            ? 'border border-border-strong bg-surface text-foreground font-semibold shadow-sm'
+            : 'border border-transparent bg-transparent text-foreground-muted font-medium hover:text-foreground hover:bg-card'
         }`}
       >
         <Icon
@@ -68,12 +81,19 @@ export const Sidebar: React.FC = () => {
             {item.badge}
           </span>
         )}
+        {item.dot && (
+          <span
+            className="w-2 h-2 rounded-full bg-accent flex-none"
+            title="Update available"
+            aria-label="Update available"
+          />
+        )}
       </button>
     );
   };
 
   return (
-    <aside className="w-[220px] flex-none box-border p-6 px-4 bg-sidebar border-r border-border-subtle flex flex-col gap-5 select-none h-full">
+    <aside className="w-[195px] xl:w-[216px] flex-none box-border p-5 xl:p-6 px-3.5 xl:px-4 bg-sidebar border-r border-border-subtle flex flex-col gap-5 select-none h-full transition-[width] duration-150">
       {/* Brand Header */}
       <div
         className="flex items-center gap-3 px-2 mb-2 cursor-pointer active:scale-95 transition-transform"

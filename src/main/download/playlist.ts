@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { execFile } from 'child_process';
 import { getBinaryPath, getYouCutHome } from '../config/paths';
+import { settingsManager } from '../config/settings';
 import { PlaylistDetectResult, PlaylistInfo, PlaylistEntry } from '../../shared/types';
 import { sanitizeFilename } from '../../shared/filename';
 
@@ -65,12 +66,27 @@ export async function fetchPlaylistInfo(url: string): Promise<PlaylistInfo> {
     throw new Error('yt-dlp binary not found at ' + ytdlpPath);
   }
 
+  const denoPath = getBinaryPath('deno');
+  const settings = settingsManager.getSettings();
   const args = [
+    '-4',
+    '--socket-timeout',
+    '15',
     '--flat-playlist',
     '-J',
-    '--no-warnings',
-    cleanUrl
+    '--no-warnings'
   ];
+  if (fs.existsSync(denoPath)) {
+    args.push('--js-runtimes', `deno:${denoPath}`);
+  }
+
+  if (settings.cookies?.file && fs.existsSync(settings.cookies.file)) {
+    args.push('--cookies', settings.cookies.file);
+  } else if (settings.cookies?.browser && settings.cookies.browser !== 'none') {
+    args.push('--cookies-from-browser', settings.cookies.browser.toLowerCase());
+  }
+
+  args.push(cleanUrl);
 
   return new Promise((resolve, reject) => {
     execFile(
@@ -109,7 +125,7 @@ export async function fetchPlaylistInfo(url: string): Promise<PlaylistInfo> {
               index: idx + 1,
               title: rawTitle,
               durationSec: dur,
-              durationFormatted: formatDuration(dur),
+              durationFormatted: dur > 0 ? formatDuration(dur) : '—',
               thumbnailUrl: thumb,
               available: !isDeletedOrPrivate
             };
@@ -126,7 +142,7 @@ export async function fetchPlaylistInfo(url: string): Promise<PlaylistInfo> {
             channel: raw.uploader || raw.channel || 'Unknown Channel',
             count: entries.length,
             totalDurationSec: totalSec,
-            totalDurationFormatted: formatDuration(totalSec),
+            totalDurationFormatted: totalSec > 0 ? formatDuration(totalSec) : '',
             thumbnailUrl: playlistThumbnail,
             entries
           };

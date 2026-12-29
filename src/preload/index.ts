@@ -68,6 +68,7 @@ export interface IElectronAPI {
   resumeQueueCooldown: () => Promise<void>;
   clearCompletedQueue: () => Promise<void>;
   setQueueConcurrency: (n: number) => Promise<void>;
+  setConcurrentFragments: (n: number) => Promise<void>;
   onQueueUpdate: (callback: (payload: QueueStatePayload | QueueItem[]) => void) => () => void;
   onQueueProgress: (callback: (data: any) => void) => () => void;
 
@@ -80,6 +81,7 @@ export interface IElectronAPI {
   clearHistory: () => Promise<void>;
   removeHistoryItem: (id: string) => Promise<void>;
   checkHistoryDuplicate: (url: string, format: string, isFullVideo: boolean, startSec?: number, endSec?: number) => Promise<HistoryRecord | undefined>;
+  onHistoryUpdated: (callback: () => void) => () => void;
 
   // System shell
   openFolder: (filePath: string) => Promise<boolean>;
@@ -126,6 +128,7 @@ const api: IElectronAPI = {
   resumeQueueCooldown: () => ipcRenderer.invoke('queue:resume-cooldown'),
   clearCompletedQueue: () => ipcRenderer.invoke('queue:clear-completed'),
   setQueueConcurrency: (n) => ipcRenderer.invoke('queue:set-concurrency', n),
+  setConcurrentFragments: (n) => ipcRenderer.invoke('queue:set-concurrent-fragments', n),
 
   onQueueUpdate: (callback) => {
     const handler = (_event: any, payload: any) => callback(payload);
@@ -146,6 +149,11 @@ const api: IElectronAPI = {
   removeHistoryItem: (id) => ipcRenderer.invoke('history:remove', id),
   checkHistoryDuplicate: (url, format, isFullVideo, startSec, endSec) =>
     ipcRenderer.invoke('history:check-duplicate', url, format, isFullVideo, startSec, endSec),
+  onHistoryUpdated: (callback) => {
+    const handler = () => callback();
+    ipcRenderer.on('history:updated', handler);
+    return () => ipcRenderer.removeListener('history:updated', handler);
+  },
 
   openFolder: (filePath) => ipcRenderer.invoke('shell:open-folder', filePath),
   openFile: (filePath) => ipcRenderer.invoke('shell:open-file', filePath),

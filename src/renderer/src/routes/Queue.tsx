@@ -185,13 +185,13 @@ export const QueueRoute: React.FC = () => {
       }
     }
 
-    // Append any newly added groups or standalone items not yet in order
+    // Prepend any newly added groups or standalone items not yet in order
     for (const g of groupMap.values()) {
       const childItems = items.filter((i) => i.groupId === g.id);
-      cards.push({ type: 'group', group: g, children: childItems });
+      cards.unshift({ type: 'group', group: g, children: childItems });
     }
     for (const i of standaloneItemMap.values()) {
-      cards.push({ type: 'item', item: i });
+      cards.unshift({ type: 'item', item: i });
     }
 
     return cards;
@@ -232,18 +232,24 @@ export const QueueRoute: React.FC = () => {
   const isAnyDownloading = items.some((i) => i.status === 'downloading');
 
   return (
-    <div className="flex-1 flex flex-col gap-5 p-6 sm:p-8 overflow-y-auto max-w-5xl mx-auto w-full box-border">
+    <div className="flex-1 flex flex-col gap-5 p-4 sm:p-6 lg:p-8 overflow-y-auto max-w-5xl mx-auto w-full min-w-0 box-border">
       {/* Header */}
-      <div className="flex items-start justify-between gap-4">
-        <div className="flex flex-col gap-1">
-          <div className="flex items-center gap-3">
-            <h1 className="font-display text-3xl font-bold tracking-tight text-foreground">
+      <div className="flex flex-none flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+        <div className="flex flex-col gap-1 min-w-0">
+          <div className="flex items-center flex-wrap gap-2.5 sm:gap-3">
+            <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
               Download Queue
             </h1>
             <span className="px-3 py-0.5 rounded-full bg-surface border border-border text-foreground-subtle text-xs font-semibold select-none">
-              {groups.length > 0
-                ? `${items.length} items (${items.filter((i) => !i.groupId).length} ${items.filter((i) => !i.groupId).length === 1 ? 'video' : 'videos'} + ${groups.length} ${groups.length === 1 ? 'playlist' : 'playlists'} of ${items.filter((i) => Boolean(i.groupId)).length})`
-                : `${items.length} ${items.length === 1 ? 'item' : 'items'}`}
+              {(() => {
+                const validGroupIds = new Set(groups.map((g) => g.id));
+                const standaloneCount = items.filter((i) => !i.groupId).length;
+                const groupedCount = items.filter((i) => i.groupId && validGroupIds.has(i.groupId)).length;
+                const total = standaloneCount + groupedCount;
+                return groups.length > 0
+                  ? `${total} items (${standaloneCount} ${standaloneCount === 1 ? 'video' : 'videos'} + ${groups.length} ${groups.length === 1 ? 'playlist' : 'playlists'} of ${groupedCount})`
+                  : `${total} ${total === 1 ? 'item' : 'items'}`;
+              })()}
             </span>
           </div>
           <p className="text-foreground-muted text-xs">
@@ -289,13 +295,27 @@ export const QueueRoute: React.FC = () => {
 
       {/* Rate limit cooldown countdown banner (D2) */}
       {cooldownSec > 0 && (
-        <div className="p-3.5 sm:p-4 rounded-[16px] bg-status-dangerTint border border-status-danger/40 flex items-center justify-between shadow-sm">
-          <div className="flex items-center gap-2.5 text-status-danger font-medium text-xs sm:text-sm">
+        <div className="flex-none p-3.5 sm:p-4 rounded-[16px] bg-status-dangerTint border border-status-danger/40 flex items-center justify-between shadow-sm gap-3">
+          <div className="flex items-center gap-2.5 text-status-danger font-medium text-xs sm:text-sm flex-wrap">
             <span className="w-2 h-2 rounded-full bg-status-danger animate-pulse flex-none" />
             <span>
               {cooldownReason || 'Rate limited by platform'}. Resuming in{' '}
               <strong className="font-mono font-bold">{formatCooldown(cooldownSec)}</strong>
             </span>
+            <div className="relative group/cooldowntip inline-flex items-center cursor-help">
+              <span
+                className="w-4 h-4 rounded-full bg-status-danger/20 border border-status-danger/50 text-status-danger flex items-center justify-center text-[10px] font-bold select-none"
+                title="Why is there a timer?"
+              >
+                !
+              </span>
+              <div className="absolute left-1/2 -translate-x-1/2 top-full mt-2 hidden group-hover/cooldowntip:block z-50 w-72 p-3 rounded-[10px] bg-card border border-border-strong text-[11px] text-foreground-muted font-normal shadow-2xl pointer-events-none leading-relaxed">
+                <span className="font-semibold text-foreground block mb-1">
+                  Why is this safety timer active?
+                </span>
+                YouTube throttled requests from your network. This short safety pause prevents YouTube from temporarily or permanently banning your IP address. Click &quot;Resume now&quot; if you want to skip the wait.
+              </div>
+            </div>
           </div>
           <Button
             variant="secondary"
@@ -309,39 +329,39 @@ export const QueueRoute: React.FC = () => {
       )}
 
       {/* Overview Strip Card */}
-      <Card className="p-4 sm:p-5 rounded-[18px] bg-card border-border-strong flex items-center justify-between shadow-sm">
+      <Card className="flex-none p-4 sm:p-5 rounded-[18px] bg-card border-border flex flex-col md:flex-row md:items-center md:justify-between gap-4 shadow-sm min-w-0">
         {/* Left: 3 Stats Columns */}
-        <div className="grid grid-cols-3 gap-6 sm:gap-10">
-          <div className="flex flex-col">
+        <div className="grid grid-cols-3 gap-4 sm:gap-10 min-w-0">
+          <div className="flex flex-col min-w-0">
             <span className="text-[11px] font-semibold text-foreground-muted tracking-wider select-none mb-1">
               Speed
             </span>
-            <span className="font-display font-bold text-xl sm:text-2xl text-foreground font-mono">
+            <span className="font-display font-bold text-lg sm:text-2xl text-foreground font-mono tabular-nums truncate">
               {overallSpeedFormatted}
             </span>
           </div>
 
-          <div className="flex flex-col">
+          <div className="flex flex-col min-w-0">
             <span className="text-[11px] font-semibold text-foreground-muted tracking-wider select-none mb-1">
               Time left
             </span>
-            <span className="font-display font-bold text-xl sm:text-2xl text-foreground font-mono">
+            <span className="font-display font-bold text-lg sm:text-2xl text-foreground font-mono tabular-nums truncate">
               {overallEtaFormatted}
             </span>
           </div>
 
-          <div className="flex flex-col">
+          <div className="flex flex-col min-w-0">
             <span className="text-[11px] font-semibold text-foreground-muted tracking-wider select-none mb-1">
               Waiting
             </span>
-            <span className="font-display font-bold text-xl sm:text-2xl text-foreground font-mono">
+            <span className="font-display font-bold text-lg sm:text-2xl text-foreground font-mono tabular-nums truncate">
               {waitingCount} {waitingCount === 1 ? 'item' : 'items'}
             </span>
           </div>
         </div>
 
         {/* Right: Real-time SVG Sparkline */}
-        <div className="flex-none hidden sm:block">
+        <div className="flex-none hidden md:block">
           <Sparkline samples={speedHistory} width={190} height={52} />
         </div>
       </Card>
@@ -394,99 +414,103 @@ export const QueueRoute: React.FC = () => {
             strategy={verticalListSortingStrategy}
           >
             <div className="flex flex-col gap-3.5 pb-8">
-              {filteredCards.map((card, idx) => {
-                if (card.type === 'group') {
-                  return (
-                    <SortableCardWrapper key={card.group.id} id={card.group.id}>
-                      {() => (
-                        <PlaylistGroupCard
-                          group={card.group}
-                          childrenItems={card.children}
-                          onPauseGroup={pauseItem}
-                          onResumeGroup={resumeItem}
-                          onCancelGroup={cancelItem}
-                          onRetryFailedGroup={retryFailedGroup}
-                          onCancelRemainingGroup={cancelRemainingGroup}
-                          onStartNowItem={startNow}
-                          onPauseItem={pauseItem}
-                          onResumeItem={resumeItem}
-                          onRetryItem={retryItem}
-                          onRemoveItem={removeItem}
-                          onShowInFolder={handleShowInFolder}
-                          onPlay={handleOpenFile}
-                        />
-                      )}
-                    </SortableCardWrapper>
-                  );
-                }
+              {(() => {
+                let waitingRank = 0;
+                return filteredCards.map((card) => {
+                  if (card.type === 'group') {
+                    return (
+                      <SortableCardWrapper key={card.group.id} id={card.group.id}>
+                        {() => (
+                          <PlaylistGroupCard
+                            group={card.group}
+                            childrenItems={card.children}
+                            onPauseGroup={pauseItem}
+                            onResumeGroup={resumeItem}
+                            onCancelGroup={cancelItem}
+                            onRetryFailedGroup={retryFailedGroup}
+                            onCancelRemainingGroup={cancelRemainingGroup}
+                            onStartNowItem={startNow}
+                            onPauseItem={pauseItem}
+                            onResumeItem={resumeItem}
+                            onRetryItem={retryItem}
+                            onRemoveItem={removeItem}
+                            onShowInFolder={handleShowInFolder}
+                            onPlay={handleOpenFile}
+                          />
+                        )}
+                      </SortableCardWrapper>
+                    );
+                  }
 
-                const item = card.item;
-                const isDownloading = item.status === 'downloading' || item.status === 'paused';
-                const isWaiting = item.status === 'waiting';
-                const isDone = item.status === 'done';
-                const isFailed = item.status === 'failed';
+                  const item = card.item;
+                  const isDownloading = item.status === 'downloading' || item.status === 'paused';
+                  const isWaiting = item.status === 'waiting';
+                  const isDone = item.status === 'done';
+                  const isFailed = item.status === 'failed';
 
-                if (isDownloading) {
-                  return (
-                    <SortableCardWrapper key={item.id} id={item.id}>
-                      {() => (
-                        <ActiveItemCard
-                          item={item}
-                          onPause={pauseItem}
-                          onResume={resumeItem}
-                          onCancel={cancelItem}
-                        />
-                      )}
-                    </SortableCardWrapper>
-                  );
-                }
+                  if (isDownloading) {
+                    return (
+                      <SortableCardWrapper key={item.id} id={item.id}>
+                        {() => (
+                          <ActiveItemCard
+                            item={item}
+                            onPause={pauseItem}
+                            onResume={resumeItem}
+                            onCancel={cancelItem}
+                          />
+                        )}
+                      </SortableCardWrapper>
+                    );
+                  }
 
-                if (isWaiting) {
-                  return (
-                    <SortableCardWrapper key={item.id} id={item.id}>
-                      {(dragHandleProps) => (
-                        <WaitingCard
-                          item={item}
-                          queueIndex={idx}
-                          onStartNow={startNow}
-                          onRemove={removeItem}
-                          dragHandleProps={dragHandleProps}
-                        />
-                      )}
-                    </SortableCardWrapper>
-                  );
-                }
+                  if (isWaiting) {
+                    const currentRank = waitingRank++;
+                    return (
+                      <SortableCardWrapper key={item.id} id={item.id}>
+                        {(dragHandleProps) => (
+                          <WaitingCard
+                            item={item}
+                            queueIndex={currentRank}
+                            onStartNow={startNow}
+                            onRemove={removeItem}
+                            dragHandleProps={dragHandleProps}
+                          />
+                        )}
+                      </SortableCardWrapper>
+                    );
+                  }
 
-                if (isDone || item.status === 'warning') {
-                  return (
-                    <SortableCardWrapper key={item.id} id={item.id}>
-                      {() => (
-                        <DoneCard
-                          item={item}
-                          onShowInFolder={handleShowInFolder}
-                          onPlay={handleOpenFile}
-                        />
-                      )}
-                    </SortableCardWrapper>
-                  );
-                }
+                  if (isDone || item.status === 'warning') {
+                    return (
+                      <SortableCardWrapper key={item.id} id={item.id}>
+                        {() => (
+                          <DoneCard
+                            item={item}
+                            onShowInFolder={handleShowInFolder}
+                            onPlay={handleOpenFile}
+                          />
+                        )}
+                      </SortableCardWrapper>
+                    );
+                  }
 
-                if (isFailed) {
-                  return (
-                    <SortableCardWrapper key={item.id} id={item.id}>
-                      {() => (
-                        <FailedCard
-                          item={item}
-                          onRetry={retryItem}
-                          onRemove={removeItem}
-                        />
-                      )}
-                    </SortableCardWrapper>
-                  );
-                }
+                  if (isFailed) {
+                    return (
+                      <SortableCardWrapper key={item.id} id={item.id}>
+                        {() => (
+                          <FailedCard
+                            item={item}
+                            onRetry={retryItem}
+                            onRemove={removeItem}
+                          />
+                        )}
+                      </SortableCardWrapper>
+                    );
+                  }
 
-                return null;
-              })}
+                  return null;
+                });
+              })()}
             </div>
           </SortableContext>
         </DndContext>

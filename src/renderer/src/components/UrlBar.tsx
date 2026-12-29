@@ -72,8 +72,8 @@ export const UrlBar: React.FC<UrlBarProps> = ({
   };
 
   return (
-    <form onSubmit={handleSubmit} className="flex items-center gap-3 w-full">
-      <label className="flex-1 h-[52px] box-border flex items-center gap-3 px-4 rounded-[14px] bg-[#14161D] border border-border-strong focus-within:border-accent transition-colors">
+    <form onSubmit={handleSubmit} className="flex items-center gap-2.5 sm:gap-3 w-full min-w-0">
+      <label className="flex-1 min-w-0 h-[50px] sm:h-[52px] box-border flex items-center gap-2.5 sm:gap-3 px-3.5 sm:px-4 rounded-[14px] bg-card border border-border-strong focus-within:border-accent transition-colors">
         <LinkIcon size={18} className="text-foreground-muted flex-none" />
         <span className="sr-only">Video URL</span>
         <input
@@ -82,10 +82,10 @@ export const UrlBar: React.FC<UrlBarProps> = ({
           value={url}
           onChange={(e) => setUrl(e.target.value)}
           placeholder={`Paste a ${platform} URL (video or Short)...`}
-          className="flex-1 bg-transparent border-0 outline-none text-foreground font-sans text-[15px] placeholder-foreground-muted min-w-0"
+          className="flex-1 bg-transparent border-0 outline-none text-foreground font-sans text-[14px] sm:text-[15px] placeholder-foreground-muted min-w-0"
         />
         {url.trim().length > 0 && (
-          <div className="flex items-center gap-2 flex-none">
+          <div className="hidden sm:flex items-center gap-2 flex-none">
             <Chip variant={getPlatformChipVariant()}>{platform}</Chip>
             <CheckIcon size={18} className="text-status-success" strokeWidth={2.5} />
           </div>
@@ -97,7 +97,7 @@ export const UrlBar: React.FC<UrlBarProps> = ({
         variant="secondary"
         size="lg"
         onClick={handlePaste}
-        className="flex-none px-5"
+        className="flex-none h-[50px] sm:h-[52px] px-3.5 sm:px-5"
       >
         Paste
       </Button>
@@ -107,7 +107,7 @@ export const UrlBar: React.FC<UrlBarProps> = ({
         variant="primary"
         size="lg"
         disabled={isLoading || !url.trim()}
-        className="flex-none px-6"
+        className="flex-none h-[50px] sm:h-[52px] px-4 sm:px-6"
       >
         {isLoading ? 'Fetching...' : 'Fetch info'}
       </Button>

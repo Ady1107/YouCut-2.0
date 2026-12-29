@@ -6,7 +6,7 @@ import { Chip } from '../Chip';
 import { SegmentedToggle } from '../SegmentedToggle';
 import { SwitchRow } from './SwitchRow';
 import { PlaylistList } from './PlaylistList';
-import { DownloadIcon, CheckIcon, FolderIcon } from '../Icons';
+import { DownloadIcon, CheckIcon, ChevronDownIcon } from '../Icons';
 import { useQueue } from '../../context/QueueContext';
 import { useNavigation } from '../../context/NavigationContext';
 import { sanitizeFilename } from '../../utils/filename';
@@ -17,6 +17,22 @@ export interface PlaylistViewProps {
   defaultSaveFolder: string;
   className?: string;
 }
+
+// Decimal SI bytes-per-second size estimation constants (documented per spec)
+const AUDIO_BYTES_PER_SEC: Record<string, number> = {
+  '320': 40_000, // 320 kbps
+  '256': 32_000, // 256 kbps
+  '128': 16_000  // 128 kbps
+};
+
+const VIDEO_BYTES_PER_SEC: Record<string, number> = {
+  '2160p': 1_200_000,
+  '1440p': 700_000,
+  '1080p': 320_000,
+  '720p': 160_000,
+  '480p': 85_000,
+  '360p': 50_000
+};
 
 export const PlaylistView: React.FC<PlaylistViewProps> = ({
   playlistInfo,
@@ -43,8 +59,8 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
   const [rangeTo, setRangeTo] = useState<string>(playlistInfo.entries.length.toString());
 
   // Quality & Format settings
-  const [mode, setMode] = useState<'video' | 'audio'>('audio');
-  const [outputFormat, setOutputFormat] = useState<'mp4' | 'mov' | 'mp3' | 'm4a' | 'wav'>('mp3');
+  const [mode, setMode] = useState<'video' | 'audio'>('video');
+  const [outputFormat, setOutputFormat] = useState<'mp4' | 'mov' | 'mp3' | 'm4a' | 'wav'>('mp4');
   const [selectedQuality, setSelectedQuality] = useState<string>('Best available');
 
   // Save options
@@ -52,6 +68,10 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
   const [createPlaylistFolder, setCreatePlaylistFolder] = useState<boolean>(true);
   const [numberFiles, setNumberFiles] = useState<boolean>(true);
   const [skipAlreadyDownloaded, setSkipAlreadyDownloaded] = useState<boolean>(true);
+
+  useEffect(() => {
+    if (defaultSaveFolder) setSaveFolder(defaultSaveFolder);
+  }, [defaultSaveFolder]);
 
   // Sync range inputs with selection
   useEffect(() => {
@@ -65,7 +85,6 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
     const min = selectedArr[0];
     const max = selectedArr[selectedArr.length - 1];
 
-    // Check if contiguous
     let isContiguous = true;
     for (let i = 0; i < selectedArr.length; i++) {
       if (selectedArr[i] !== min + i) {
@@ -83,7 +102,6 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
     }
   }, [selectedIndices]);
 
-  // Handle Select All / None
   const isAllSelected = useMemo(() => {
     const availableEntries = playlistInfo.entries.filter((e) => e.available);
     return availableEntries.length > 0 && availableEntries.every((e) => selectedIndices.has(e.index));
@@ -99,6 +117,14 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
       });
       setSelectedIndices(all);
     }
+  };
+
+  const handleSelectAllOnly = () => {
+    const all = new Set<number>();
+    playlistInfo.entries.forEach((e) => {
+      if (e.available) all.add(e.index);
+    });
+    setSelectedIndices(all);
   };
 
   const handleInvertSelection = () => {
@@ -163,32 +189,34 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
     }
   };
 
-  // Selected videos calculation
   const selectedEntries = useMemo(() => {
     return playlistInfo.entries.filter((e) => selectedIndices.has(e.index) && e.available);
   }, [playlistInfo, selectedIndices]);
 
   const selectedCount = selectedEntries.length;
 
-  // Size Estimate
+  // Quality-aware decimal SI size estimate
   const estimatedSizeBytes = useMemo(() => {
-    const totalDuration = selectedEntries.reduce((acc, cur) => acc + cur.durationSec, 0);
+    const totalDuration = selectedEntries.reduce((acc, cur) => acc + (cur.durationSec || 0), 0);
     if (mode === 'audio') {
-      // 256 kbps audio ~ 32 KB/sec
-      return totalDuration * 32 * 1024;
-    } else {
-      // 1080p ~ 25 MB/min (~426 KB/sec)
-      return totalDuration * 426 * 1024;
+      const kbpsMatch = selectedQuality.match(/(\d+)/);
+      const rate = (kbpsMatch && AUDIO_BYTES_PER_SEC[kbpsMatch[1]]) || 24_000;
+      const mult = outputFormat === 'wav' ? 6 : 1;
+      return totalDuration * rate * mult;
     }
-  }, [selectedEntries, mode]);
+    const qMatch = selectedQuality.match(/(\d+p)/i);
+    const rate = (qMatch && VIDEO_BYTES_PER_SEC[qMatch[1].toLowerCase()]) || 200_000;
+    return totalDuration * rate;
+  }, [selectedEntries, mode, selectedQuality, outputFormat]);
 
-  const estimatedSizeMbFormatted = useMemo(() => {
-    const mb = estimatedSizeBytes / (1024 * 1024);
-    if (mb >= 1024) {
-      return `≈ ${(mb / 1024).toFixed(1)} GB`;
+  const estimatedSizeFormatted = useMemo(() => {
+    if (selectedCount === 0 || estimatedSizeBytes <= 0) return '—';
+    const mb = estimatedSizeBytes / 1_000_000;
+    if (mb >= 1000) {
+      return `≈ ${(mb / 1000).toFixed(1)} GB`;
     }
-    return `≈ ${Math.round(mb)} MB`;
-  }, [estimatedSizeBytes]);
+    return `≈ ${Math.max(1, Math.round(mb))} MB`;
+  }, [selectedCount, estimatedSizeBytes]);
 
   const handleAddPlaylistToQueue = async (andNavigateToQueue = false) => {
     if (selectedCount === 0) return;
@@ -202,19 +230,18 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
 
     const groupId = Math.random().toString(36).substring(2, 9);
     const sanitizedPlaylistTitle = sanitizeFilename(playlistInfo.title, 60);
+    const cleanBaseFolder = saveFolder.replace(/[\\/]+$/, '');
 
-    // If "Playlist folder" is on, save inside a folder named after the sanitized playlist title
     const finalOutputDir = createPlaylistFolder
-      ? `${saveFolder}\\${sanitizedPlaylistTitle}`
-      : saveFolder;
+      ? `${cleanBaseFolder}\\${sanitizedPlaylistTitle}`
+      : cleanBaseFolder;
 
-    const zeroPadWidth = playlistInfo.count.toString().length;
+    const zeroPadWidth = Math.max(2, playlistInfo.count.toString().length);
 
     const children: QueueItem[] = selectedEntries.map((e) => {
       const childId = Math.random().toString(36).substring(2, 9);
       const sanitizedTitle = sanitizeFilename(e.title, 80);
 
-      // File name numbering: "<NN> - <sanitized title>.<ext>"
       const numberedPrefix = numberFiles
         ? `${e.index.toString().padStart(zeroPadWidth, '0')} - `
         : '';
@@ -230,7 +257,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
         format: outputFormat,
         quality: selectedQuality,
         mode,
-        clip: null, // Full video in playlist mode
+        clip: null,
         outputDir: finalOutputDir,
         fileName,
         status: 'waiting',
@@ -274,93 +301,121 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
     if (andNavigateToQueue) {
       navigate('queue');
     } else {
-      showToast(`${selectedCount} videos added to the queue`, 'success');
+      showToast(`${selectedCount} ${selectedCount === 1 ? 'video' : 'videos'} added to the queue`, 'success');
     }
   };
+
+  const isCustomRange = rangeFrom === 'custom' || rangeTo === 'custom';
 
   return (
     <div className={`flex flex-col gap-4 w-full select-none ${className}`}>
       {/* Playlist Info Header Card */}
-      <Card className="p-4 sm:p-5 rounded-[18px] bg-card border-border-strong flex items-center gap-4 shadow-sm">
-        {/* Playlist Stack Tile Icon */}
-        <div className="w-16 h-16 rounded-[14px] bg-surface border border-border flex items-center justify-center text-foreground flex-none shadow-sm">
-          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <polygon points="12 2 2 7 12 12 22 7 12 2" />
-            <polyline points="2 17 12 22 22 17" />
-            <polyline points="2 12 12 17 22 12" />
-          </svg>
+      <Card className="p-4 sm:px-5 sm:py-4 rounded-[18px] bg-card border-border flex items-center gap-5 shadow-sm">
+        {/* Stacked Landscape Playlist Tile */}
+        <div className="relative w-[112px] h-[66px] flex-none">
+          <div className="absolute top-0 left-3 right-0 bottom-2 rounded-[10px] bg-[#242942] border border-border-strong/50 opacity-75" />
+          <div className="absolute top-2 left-0 right-2 bottom-0 rounded-[10px] bg-gradient-to-br from-[#1C2338] to-[#111521] border border-border-strong flex items-center justify-center shadow-md overflow-hidden">
+            {playlistInfo.thumbnailUrl && (
+              <img
+                src={playlistInfo.thumbnailUrl}
+                alt=""
+                className="w-full h-full object-cover opacity-35"
+                onError={(e) => {
+                  (e.target as HTMLElement).style.display = 'none';
+                }}
+              />
+            )}
+            <svg
+              className="absolute w-5 h-5 text-white drop-shadow"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <polygon points="8 5 19 12 8 19 8 5" />
+            </svg>
+          </div>
         </div>
 
-        <div className="flex-1 min-w-0 flex flex-col gap-1">
-          <div className="flex items-center gap-2">
-            <span className="px-2.5 py-0.5 rounded-full bg-status-successTint text-status-success text-xs font-semibold select-none border border-status-success/20">
-              Playlist found · {playlistInfo.count} videos
-            </span>
-          </div>
+        <div className="flex-1 min-w-0 flex flex-col gap-0.5">
+          <span className="text-[12.5px] font-semibold text-status-success leading-tight">
+            Playlist found · {playlistInfo.count} {playlistInfo.count === 1 ? 'video' : 'videos'}
+          </span>
 
           <h2
-            className="font-display font-bold text-lg sm:text-xl text-foreground truncate"
+            className="font-display font-bold text-[20px] leading-snug text-foreground truncate"
             title={playlistInfo.title}
           >
             {playlistInfo.title}
           </h2>
 
-          <div className="text-xs text-foreground-muted font-mono">
-            {playlistInfo.channel} · {playlistInfo.totalDurationFormatted} in total
+          <div className="text-[13px] text-foreground-muted truncate">
+            {playlistInfo.totalDurationFormatted
+              ? `${playlistInfo.channel} · ${playlistInfo.totalDurationFormatted} in total`
+              : playlistInfo.channel}
           </div>
         </div>
       </Card>
 
       {/* Main Grid: Left Column (Virtual List) & Right Column (Quality, Save, Actions) */}
-      <div className="grid grid-cols-1 lg:grid-cols-[1fr_342px] gap-4 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_342px] gap-4 items-start">
         {/* Left Card: Playlist Entries List */}
-        <Card className="rounded-[18px] bg-card border-border-strong flex flex-col overflow-hidden shadow-sm">
+        <Card className="rounded-[18px] bg-card border-border flex flex-col overflow-hidden shadow-sm">
           {/* Header Controls: Select All, Range, Invert */}
-          <div className="p-3.5 sm:p-4 border-b border-border-subtle flex items-center justify-between gap-3 bg-surface/30">
+          <div className="px-4 py-3 border-b border-divider flex items-center justify-between gap-3 flex-wrap">
             {/* Select All Checkbox */}
-            <label className="flex items-center gap-2.5 cursor-pointer text-xs font-semibold text-foreground select-none">
-              <div
-                onClick={handleToggleSelectAll}
-                className={`w-4 h-4 rounded-[4px] border flex items-center justify-center transition-colors ${
+            <button
+              type="button"
+              role="checkbox"
+              aria-checked={isAllSelected}
+              onClick={handleToggleSelectAll}
+              className="flex items-center gap-2.5 cursor-pointer text-[13.5px] font-semibold text-foreground select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-[6px] pr-1"
+            >
+              <span
+                className={`w-[18px] h-[18px] rounded-[5px] border flex items-center justify-center transition-colors ${
                   isAllSelected
-                    ? 'bg-accent border-accent text-onAccent shadow-sm'
-                    : 'border-border-strong bg-transparent hover:border-border'
+                    ? 'bg-accent border-accent text-onAccent'
+                    : 'border-border-strong bg-transparent hover:border-border-muted'
                 }`}
               >
                 {isAllSelected && <CheckIcon size={12} strokeWidth={3} />}
-              </div>
+              </span>
               <span>Select all</span>
-            </label>
+            </button>
 
             {/* Range and Invert */}
-            <div className="flex items-center gap-2.5 text-xs font-mono">
-              <span className="text-foreground-muted font-sans text-xs">Range</span>
+            <div className="flex items-center gap-2 text-[12.5px]">
+              <span className="text-foreground-muted">Range</span>
               <input
                 type="text"
                 data-testid="range-from"
+                aria-label="Range start"
                 value={rangeFrom}
                 onChange={(e) => {
                   setRangeFrom(e.target.value);
                   handleRangeApply(e.target.value, rangeTo);
                 }}
-                className="w-10 h-7 rounded-[6px] bg-inset border border-border text-center text-foreground font-mono text-xs focus:outline-none focus:border-accent"
+                className={`${isCustomRange ? 'w-16' : 'w-11'} h-8 px-2 rounded-full bg-inset border border-border text-center text-foreground font-mono text-[12px] tabular-nums focus:outline-none focus:border-accent transition-all`}
               />
               <span className="text-foreground-muted">to</span>
               <input
                 type="text"
                 data-testid="range-to"
+                aria-label="Range end"
                 value={rangeTo}
                 onChange={(e) => {
                   setRangeTo(e.target.value);
                   handleRangeApply(rangeFrom, e.target.value);
                 }}
-                className="w-10 h-7 rounded-[6px] bg-inset border border-border text-center text-foreground font-mono text-xs focus:outline-none focus:border-accent"
+                className={`${isCustomRange ? 'w-16' : 'w-11'} h-8 px-2 rounded-full bg-inset border border-border text-center text-foreground font-mono text-[12px] tabular-nums focus:outline-none focus:border-accent transition-all`}
               />
 
               <button
                 type="button"
                 onClick={handleInvertSelection}
-                className="h-7 px-2.5 rounded-[6px] bg-surface border border-border text-foreground hover:bg-surface-hover transition-colors font-sans text-xs font-medium"
+                className="h-8 px-3.5 rounded-[10px] bg-surface border border-border-strong text-foreground hover:bg-surface-hover transition-colors text-[12.5px] font-medium cursor-pointer"
               >
                 Invert
               </button>
@@ -372,24 +427,31 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
             entries={playlistInfo.entries}
             selectedIndices={selectedIndices}
             onToggleIndex={handleToggleIndex}
+            onSelectAll={handleSelectAllOnly}
           />
         </Card>
 
-        {/* Right Column: Settings & Download */}
-        <div className="flex flex-col gap-4">
+        {/* Right Column: Quality, Save & Actions */}
+        <div className="flex flex-col gap-3">
           {/* Card 1: Quality and format */}
-          <Card className="p-4 sm:p-5 rounded-[18px] bg-card border-border-strong flex flex-col gap-4 shadow-sm">
-            <h3 className="font-display font-semibold text-sm text-foreground">
+          <Card className="p-4 rounded-[18px] bg-card border-border flex flex-col gap-3 shadow-sm">
+            <h3 className="font-display font-semibold text-[15px] text-foreground leading-none">
               Quality and format
             </h3>
 
             {/* Segmented Video / Audio only */}
             <SegmentedToggle
+              fullWidth
               value={mode}
               onChange={(val) => {
-                setMode(val as any);
-                if (val === 'audio') setOutputFormat('mp3');
-                else setOutputFormat('mp4');
+                setMode(val);
+                if (val === 'audio') {
+                  setOutputFormat('mp3');
+                  setSelectedQuality('Best available');
+                } else {
+                  setOutputFormat('mp4');
+                  setSelectedQuality('Best available');
+                }
               }}
               options={[
                 { value: 'video', label: 'Video' },
@@ -399,83 +461,65 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
 
             {/* Quality Dropdown */}
             <div className="flex flex-col gap-1.5">
-              <label className="text-xs font-medium text-foreground-muted">
+              <label className="text-[12.5px] font-medium text-foreground-muted">
                 {mode === 'audio' ? 'Audio quality' : 'Video quality'}
               </label>
-              <select
-                value={selectedQuality}
-                onChange={(e) => setSelectedQuality(e.target.value)}
-                className="h-10 px-3 rounded-[10px] bg-inset border border-border-strong text-foreground text-xs focus:outline-none focus:border-accent cursor-pointer"
-              >
-                <option value="Best available">Best available</option>
-                {mode === 'audio' ? (
-                  <>
-                    <option value="320 kbps (High)">320 kbps (High)</option>
-                    <option value="256 kbps (Standard)">256 kbps (Standard)</option>
-                    <option value="128 kbps (Compact)">128 kbps (Compact)</option>
-                  </>
-                ) : (
-                  <>
-                    <option value="1080p">1080p</option>
-                    <option value="720p">720p</option>
-                    <option value="480p">480p</option>
-                  </>
-                )}
-              </select>
+              <div className="relative">
+                <select
+                  value={selectedQuality}
+                  onChange={(e) => setSelectedQuality(e.target.value)}
+                  className="appearance-none w-full h-10 pl-3.5 pr-9 rounded-[10px] bg-inset border border-border-strong text-foreground text-[13px] font-sans focus:outline-none focus:border-accent cursor-pointer transition-colors"
+                >
+                  <option value="Best available">Best available</option>
+                  {mode === 'audio' ? (
+                    <>
+                      <option value="320 kbps (High)">320 kbps (High)</option>
+                      <option value="256 kbps (Standard)">256 kbps (Standard)</option>
+                      <option value="128 kbps (Compact)">128 kbps (Compact)</option>
+                    </>
+                  ) : (
+                    <>
+                      <option value="1080p">1080p</option>
+                      <option value="720p">720p</option>
+                      <option value="480p">480p</option>
+                      <option value="360p">360p</option>
+                    </>
+                  )}
+                </select>
+                <ChevronDownIcon
+                  size={15}
+                  className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-foreground-muted"
+                />
+              </div>
             </div>
 
             {/* Output format chips */}
             <div className="flex flex-col gap-1.5">
-              <label className="text-xs font-medium text-foreground-muted">
+              <label className="text-[12.5px] font-medium text-foreground-muted">
                 Output format
               </label>
               <div className="grid grid-cols-3 gap-2">
                 {mode === 'audio' ? (
                   <>
-                    <Chip
-                      variant="format"
-                      selected={outputFormat === 'mp3'}
-                      onClick={() => setOutputFormat('mp3')}
-                    >
+                    <Chip variant="format" selected={outputFormat === 'mp3'} onClick={() => setOutputFormat('mp3')}>
                       MP3
                     </Chip>
-                    <Chip
-                      variant="format"
-                      selected={outputFormat === 'm4a'}
-                      onClick={() => setOutputFormat('m4a')}
-                    >
+                    <Chip variant="format" selected={outputFormat === 'm4a'} onClick={() => setOutputFormat('m4a')}>
                       M4A
                     </Chip>
-                    <Chip
-                      variant="format"
-                      selected={outputFormat === 'wav'}
-                      onClick={() => setOutputFormat('wav')}
-                    >
+                    <Chip variant="format" selected={outputFormat === 'wav'} onClick={() => setOutputFormat('wav')}>
                       WAV
                     </Chip>
                   </>
                 ) : (
                   <>
-                    <Chip
-                      variant="format"
-                      selected={outputFormat === 'mp4'}
-                      onClick={() => setOutputFormat('mp4')}
-                    >
+                    <Chip variant="format" selected={outputFormat === 'mp4'} onClick={() => setOutputFormat('mp4')}>
                       MP4
                     </Chip>
-                    <Chip
-                      variant="format"
-                      selected={outputFormat === 'mov'}
-                      onClick={() => setOutputFormat('mov')}
-                    >
+                    <Chip variant="format" selected={outputFormat === 'mov'} onClick={() => setOutputFormat('mov')}>
                       MOV
                     </Chip>
-                    <Chip
-                      variant="format"
-                      selected={false}
-                      disabled
-                      title="GIF not supported for full playlists"
-                    >
+                    <Chip variant="format" selected={false} disabled title="GIF not supported for full playlists">
                       GIF
                     </Chip>
                   </>
@@ -485,34 +529,37 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
           </Card>
 
           {/* Card 2: Save Options */}
-          <Card className="p-4 sm:p-5 rounded-[18px] bg-card border-border-strong flex flex-col gap-4 shadow-sm">
-            <h3 className="font-display font-semibold text-sm text-foreground">
+          <Card className="p-4 rounded-[18px] bg-card border-border flex flex-col gap-3 shadow-sm">
+            <h3 className="font-display font-semibold text-[15px] text-foreground leading-none">
               Save
             </h3>
 
             {/* Folder Location */}
-            <div className="flex flex-col gap-1.5">
-              <label className="text-xs font-medium text-foreground-muted">
+            <div className="flex flex-col gap-1">
+              <label className="text-[12px] font-medium text-foreground-muted">
                 Folder
               </label>
               <div className="flex items-center gap-2">
-                <div className="flex-1 h-9 px-3 rounded-[10px] bg-inset border border-border text-foreground-muted text-xs flex items-center font-mono truncate select-text">
+                <div
+                  title={saveFolder}
+                  className="flex-1 min-w-0 h-9 px-3 rounded-[10px] bg-inset border border-border text-foreground-muted text-[12px] flex items-center font-mono select-text"
+                >
                   <span className="truncate">{saveFolder}</span>
                 </div>
                 <button
                   type="button"
                   onClick={handleBrowseFolder}
-                  className="h-9 px-3 rounded-[10px] bg-surface border border-border text-foreground hover:bg-surface-hover text-xs font-medium transition-colors flex-none"
+                  className="h-9 px-3.5 rounded-[10px] bg-surface border border-border-strong text-foreground hover:bg-surface-hover text-[12.5px] font-medium transition-colors flex-none cursor-pointer"
                 >
                   Browse
                 </button>
               </div>
             </div>
 
-            <div className="h-[1px] bg-border-subtle my-1" />
+            <div className="h-[1px] bg-divider" />
 
             {/* Switches */}
-            <div className="flex flex-col gap-3.5">
+            <div className="flex flex-col gap-2.5">
               <SwitchRow
                 label="Playlist folder"
                 description="Saves into a folder named after the playlist"
@@ -537,23 +584,23 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
           </Card>
 
           {/* Summary Line */}
-          <div className="flex items-center justify-between text-xs text-foreground-muted font-mono px-1">
+          <div className="flex items-center justify-between text-[13px] text-foreground-muted px-0.5 tabular-nums">
             <span>
               {selectedCount} of {playlistInfo.entries.length} selected · {outputFormat.toUpperCase()}
             </span>
-            <span className="font-semibold text-foreground font-sans">
-              {estimatedSizeMbFormatted}
+            <span className="font-semibold text-foreground">
+              {estimatedSizeFormatted}
             </span>
           </div>
 
-          {/* Action Buttons */}
-          <div className="flex flex-col gap-2">
+          {/* Side-by-Side Action Buttons (matches reference image) */}
+          <div className="flex items-center gap-2.5">
             <Button
               variant="secondary"
               size="lg"
               disabled={selectedCount === 0}
               onClick={() => handleAddPlaylistToQueue(false)}
-              className="w-full h-12 rounded-[14px] font-semibold text-sm justify-center"
+              className="h-12 px-4 rounded-[14px] font-semibold text-[13.5px] flex-none"
             >
               Add to queue
             </Button>
@@ -563,10 +610,12 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
               size="lg"
               disabled={selectedCount === 0}
               onClick={() => handleAddPlaylistToQueue(true)}
-              className="w-full h-14 rounded-[14px] font-bold text-[15px] justify-center flex items-center gap-2 shadow-lg hover:scale-[1.01] active:scale-[0.99] transition-all"
+              className="h-12 px-4 rounded-[14px] font-bold text-[14px] flex-1 gap-2 shadow-sm"
             >
-              <DownloadIcon size={18} />
-              <span>Download {selectedCount} videos</span>
+              <DownloadIcon size={17} strokeWidth={2.4} />
+              <span>
+                Download {selectedCount} {selectedCount === 1 ? 'video' : 'videos'}
+              </span>
             </Button>
           </div>
         </div>

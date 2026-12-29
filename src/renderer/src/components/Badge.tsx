@@ -28,9 +28,9 @@ export const StatusPill: React.FC<StatusPillProps> = ({
   }
 
   return (
-    <div className="p-3.5 rounded-[14px] bg-[#14161D] border border-border flex items-center gap-2.5">
-      <div className={`w-2 h-2 rounded-full ${dotColor}`} />
-      <div className="text-[13px] text-foreground-subtle font-medium">
+    <div className="p-3.5 rounded-[14px] bg-card border border-border flex items-center gap-2.5">
+      <div className={`w-2 h-2 rounded-full flex-none ${dotColor}`} />
+      <div className="text-[13px] text-foreground-subtle font-medium truncate">
         {text || defaultText}
       </div>
     </div>
@@ -55,15 +55,15 @@ export const FullVideoCheckbox: React.FC<FullVideoCheckboxProps> = ({
       aria-checked={checked}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={`h-9 px-3.5 pl-2 rounded-full text-[13px] font-semibold flex items-center gap-2 transition-all select-none ${
+      className={`h-9 px-3.5 pl-2 rounded-full text-[13px] font-semibold flex items-center gap-2 whitespace-nowrap flex-none transition-all select-none cursor-pointer ${
         checked
-          ? 'bg-accent text-[#1A0805] font-bold border-0'
+          ? 'bg-accent text-onAccent font-bold border-0'
           : 'bg-transparent text-foreground border border-border-muted hover:border-foreground-subtle'
       }`}
     >
       <span
         className={`w-5 h-5 rounded-[6px] flex items-center justify-center transition-colors ${
-          checked ? 'bg-[#1A0805]' : 'border-2 border-border-gray'
+          checked ? 'bg-onAccent' : 'border-2 border-border-muted'
         }`}
       >
         {checked && (

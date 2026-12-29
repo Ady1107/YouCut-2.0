@@ -1,4 +1,5 @@
 :root {
+  color-scheme: dark;
   /* Surface & Background Colors (Dark Default from images) */
   --bg-app: #0B0C10;
   --bg-sidebar: #0F1116;
@@ -71,6 +72,7 @@
 /* Light Theme Variables */
 html[data-theme="light"],
 body.light {
+  color-scheme: light;
   --bg-app: #F5F6F9;
   --bg-sidebar: #FFFFFF;
   --bg-card: #FFFFFF;

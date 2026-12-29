@@ -1,10 +1,12 @@
 # Dependencies
 node_modules/
 
-# Build and output artifacts
+# Build and output artifacts (keep generated app icons in build/ tracked)
 dist/
 out/
-build/
+build/*
+!build/icon.ico
+!build/icon-*.png
 *.tsbuildinfo
 test-results/
 playwright-report/

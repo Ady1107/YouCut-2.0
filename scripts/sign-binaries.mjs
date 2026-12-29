@@ -6,9 +6,11 @@ import { execFileSync } from 'child_process';
  * Optional code-signing hook for electron-builder (afterPack).
  *
  * - Runs ONLY when CSC_LINK and CSC_KEY_PASSWORD are set in the environment.
- * - Signs only UNSIGNED .exe / .dll binaries in resources/bin (preserving existing
- *   valid signatures such as deno.exe signed by Deno Land Inc.) using signtool
- *   with an RFC 3161 timestamp.
+ * - App, installer, and uninstaller are signed by electron-builder's built-in signer.
+ * - This hook signs ONLY UNSIGNED .exe / .dll binaries in resources/bin (preserving
+ *   existing valid signatures such as deno.exe signed by Deno Land Inc.) using
+ *   signtool with an RFC 3161 timestamp, then verifies each signed binary runs
+ *   via --version / -version.
  * - Never generates or uses self-signed certificates.
  */
 function findSignTool() {
@@ -36,15 +38,26 @@ function findSignTool() {
 function getSignatureStatus(filePath) {
   try {
     const escaped = filePath.replace(/'/g, "''");
-    const out = execFileSync(
+    return execFileSync(
       'powershell.exe',
       ['-NoProfile', '-Command', `(Get-AuthenticodeSignature -LiteralPath '${escaped}').Status`],
       { encoding: 'utf-8' }
     ).trim();
-    return out;
   } catch {
     return 'Unknown';
   }
+}
+
+function verifyBinaryRuns(filePath, fileName) {
+  if (!/\.exe$/i.test(fileName)) return;
+  const lower = fileName.toLowerCase();
+  const args = lower.includes('ffmpeg') || lower.includes('ffprobe') ? ['-version'] : ['--version'];
+  const out = execFileSync(filePath, args, { encoding: 'utf-8', timeout: 10000, windowsHide: true });
+  const firstLine = (out.split(/\r?\n/)[0] || '').trim();
+  if (!firstLine) {
+    throw new Error(`[sign-binaries] ${fileName} returned empty output for ${args.join(' ')}`);
+  }
+  console.log(`[sign-binaries] Verified ${fileName}: ${firstLine}`);
 }
 
 export default async function afterPack(context) {
@@ -91,5 +104,6 @@ export default async function afterPack(context) {
       ],
       { stdio: 'inherit' }
     );
+    verifyBinaryRuns(fullPath, name);
   }
 }

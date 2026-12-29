@@ -1,5 +1,6 @@
 import { app, BrowserWindow, shell, ipcMain, clipboard, session, dialog } from 'electron';
-import { join } from 'path';
+import { join, extname, resolve, sep } from 'path';
+import http from 'http';
 import fs from 'fs';
 import { exec, execFile, execFileSync } from 'child_process';
 import { APP_ID, getYouCutHome, getBinaryPath, getDefaultDownloadsDir, getAppIconPath, getThirdPartyNoticesPath, ensureBundledBinariesInUserHome } from './config/paths';
@@ -44,7 +45,86 @@ try {
 }
 
 let mainWindow: BrowserWindow | null = null;
+let rendererServer: http.Server | null = null;
+let rendererServerUrl: string | null = null;
 const activeChildPids = new Set<number>();
+
+const RENDERER_MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2'
+};
+
+const PREFERRED_RENDERER_PORT = 47821;
+
+function startRendererServer(): Promise<string> {
+  if (rendererServerUrl) return Promise.resolve(rendererServerUrl);
+  const rootDir = resolve(join(__dirname, '../renderer'));
+
+  const createServer = () =>
+    http.createServer((req, res) => {
+      try {
+        const rawPath = decodeURIComponent((req.url || '/').split('?')[0]);
+        const safeRel = rawPath === '/' ? 'index.html' : rawPath.replace(/^\/+/, '');
+        let target = resolve(rootDir, safeRel);
+        if (!target.startsWith(rootDir + sep) && target !== rootDir) {
+          res.writeHead(403);
+          res.end('Forbidden');
+          return;
+        }
+        if (!fs.existsSync(target) || fs.statSync(target).isDirectory()) {
+          target = join(rootDir, 'index.html');
+        }
+        const mime = RENDERER_MIME[extname(target).toLowerCase()] || 'application/octet-stream';
+        res.writeHead(200, { 'Content-Type': mime });
+        fs.createReadStream(target).pipe(res);
+      } catch {
+        res.writeHead(500);
+        res.end('Internal Error');
+      }
+    });
+
+  return new Promise((resolveUrl, rejectUrl) => {
+    const server = createServer();
+    server.once('error', (err: any) => {
+      if (err?.code === 'EADDRINUSE') {
+        const fallback = createServer();
+        fallback.once('error', rejectUrl);
+        fallback.listen(0, '127.0.0.1', () => {
+          const addr = fallback.address();
+          const port = typeof addr === 'object' && addr ? addr.port : 0;
+          rendererServer = fallback;
+          rendererServerUrl = `http://127.0.0.1:${port}/`;
+          resolveUrl(rendererServerUrl);
+        });
+      } else {
+        rejectUrl(err);
+      }
+    });
+    server.listen(PREFERRED_RENDERER_PORT, '127.0.0.1', () => {
+      rendererServer = server;
+      rendererServerUrl = `http://127.0.0.1:${PREFERRED_RENDERER_PORT}/`;
+      resolveUrl(rendererServerUrl);
+    });
+  });
+}
+
+function stopRendererServer() {
+  if (rendererServer) {
+    try { rendererServer.close(); } catch {}
+    rendererServer = null;
+    rendererServerUrl = null;
+  }
+}
 
 // 1. Single-instance lock
 const isTest =
@@ -103,6 +183,14 @@ function createWindow(): void {
     process.env.YOUCUT_FIXTURE === 'settings-design' ||
     process.argv.includes('--fixture=settings-design');
 
+  const initialTheme = (() => {
+    try {
+      return settingsManager.getSettings()?.appearance?.theme || 'dark';
+    } catch {
+      return 'dark';
+    }
+  })();
+
   mainWindow = new BrowserWindow({
     width: isFixture ? 1440 : 1176,
     height: isFixture ? 1100 : 784,
@@ -110,7 +198,7 @@ function createWindow(): void {
     minHeight: 620,
     show: false,
     autoHideMenuBar: true,
-    backgroundColor: '#0B0C10',
+    backgroundColor: initialTheme === 'light' ? '#F5F6F9' : '#0B0C10',
     title: 'YouCut v2.0',
     icon: getAppIconPath(),
     webPreferences: {
@@ -125,14 +213,14 @@ function createWindow(): void {
     mainWindow?.show();
   });
 
-  // Provide a valid HTTPS Referer for YouTube iframe embeds when loaded from file:// (fixes Error 153)
+  // Ensure a valid HTTP(S) Referer for YouTube iframe embeds (fixes Error 153)
   mainWindow.webContents.session.webRequest.onBeforeSendHeaders(
     { urls: ['https://www.youtube.com/embed/*', 'https://www.youtube-nocookie.com/embed/*', 'https://*.youtube.com/*'] },
     (details, callback) => {
       const headers = { ...details.requestHeaders };
       const ref = headers['Referer'] || headers['referer'] || '';
       if (!ref || ref.startsWith('file://') || ref === 'null') {
-        headers['Referer'] = 'https://youcut.local/';
+        headers['Referer'] = rendererServerUrl || 'http://127.0.0.1/';
         delete headers['referer'];
       }
       callback({ requestHeaders: headers });
@@ -165,7 +253,18 @@ function createWindow(): void {
   if (isDev && process.env['ELECTRON_RENDERER_URL']) {
     mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL']);
   } else {
-    mainWindow.loadFile(join(__dirname, '../renderer/index.html'));
+    startRendererServer()
+      .then((url) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.loadURL(url);
+        }
+      })
+      .catch((err) => {
+        console.warn('[Main] Loopback renderer server failed, falling back to loadFile:', err);
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.loadFile(join(__dirname, '../renderer/index.html'));
+        }
+      });
   }
 
   mainWindow.on('closed', () => {
@@ -563,10 +662,12 @@ app.whenReady().then(() => {
 if (app?.on) {
 app.on('before-quit', () => {
   cleanupAllProcesses();
+  stopRendererServer();
 });
 
 app.on('window-all-closed', () => {
   cleanupAllProcesses();
+  stopRendererServer();
   if (process.platform !== 'darwin') {
     app.quit();
   }

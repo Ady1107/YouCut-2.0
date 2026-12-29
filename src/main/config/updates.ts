@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { execFile } from 'child_process';
+import { execFile, execFileSync } from 'child_process';
 import { app, shell, BrowserWindow } from 'electron';
 import { getYouCutHome, getBinaryPath } from './paths';
 import { settingsManager } from './settings';
@@ -518,6 +518,71 @@ class UpdatesManager {
     }
   }
 
+  /**
+   * Safely swaps a downloaded binary into place with backup + pre/post execution
+   * verification so Windows Smart App Control / policy blocks on unsigned updates
+   * never leave the user with a broken binary.
+   */
+  public swapBinarySafely(
+    tmpPath: string,
+    finalPath: string,
+    versionArgs: string[],
+    verifyFn?: (exePath: string) => string
+  ): { ok: true; version: string } | { ok: false; error: string } {
+    const runVerify =
+      verifyFn ||
+      ((exePath: string) =>
+        execFileSync(exePath, versionArgs, { encoding: 'utf-8', timeout: 10000, windowsHide: true }));
+
+    const formatPolicyError = (e: any): string => {
+      const msg = String(e?.message || e || '');
+      const code = String(e?.code || '');
+      if (
+        code === 'EACCES' ||
+        code === 'EPERM' ||
+        /4551|application control|blocked|policy|access is denied/i.test(msg)
+      ) {
+        return 'Update was blocked from running (Windows Smart App Control or security policy may block unsigned binaries). Kept your previous working version.';
+      }
+      return `Updated binary could not run (${msg || 'verification failed'}). Kept your previous working version.`;
+    };
+
+    try {
+      const preOut = runVerify(tmpPath);
+      if (!preOut || !preOut.trim()) {
+        throw new Error('empty version output');
+      }
+    } catch (e: any) {
+      try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch {}
+      return { ok: false, error: formatPolicyError(e) };
+    }
+
+    const bakPath = `${finalPath}.bak`;
+    const hadPrevious = fs.existsSync(finalPath);
+    try {
+      if (hadPrevious) {
+        fs.copyFileSync(finalPath, bakPath);
+      }
+      fs.copyFileSync(tmpPath, finalPath);
+      try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch {}
+
+      const postOut = runVerify(finalPath);
+      if (!postOut || !postOut.trim()) {
+        throw new Error('empty post-swap version output');
+      }
+      return { ok: true, version: postOut.trim() };
+    } catch (e: any) {
+      // Restore previous working binary automatically
+      if (hadPrevious && fs.existsSync(bakPath)) {
+        try {
+          fs.copyFileSync(bakPath, finalPath);
+        } catch {}
+      }
+      try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch {}
+      return { ok: false, error: formatPolicyError(e) };
+    }
+  }
+
   public async applyUpdate(tool: ToolId): Promise<void> {
     if (this.isFixture) {
       return;
@@ -567,37 +632,26 @@ class UpdatesManager {
         this.state.tools.ytdlp.progress = 100;
         this.broadcastState();
 
-        execFile(tmpPath, ['--version'], (err, stdout) => {
-          if (err || !stdout.trim()) {
-            if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-            this.state.tools.ytdlp.status = 'error';
-            this.state.tools.ytdlp.errorMessage = 'Downloaded binary verification failed';
-            this.broadcastState();
-            return;
-          }
-
-          const newVer = stdout.trim();
-          try {
-            fs.copyFileSync(tmpPath, finalPath);
-            fs.unlinkSync(tmpPath);
-          } catch (e: any) {
-            this.state.tools.ytdlp.status = 'error';
-            this.state.tools.ytdlp.errorMessage = e.message || 'Failed to replace binary';
-            this.broadcastState();
-            return;
-          }
-
-          this.state.tools.ytdlp.version = newVer;
-          this.state.tools.ytdlp.status = 'upToDate';
-          this.state.tools.ytdlp.targetVersion = '';
-          this.state.tools.ytdlp.downloadUrl = '';
-          this.state.tools.ytdlp.progress = 100;
-          this.state.tools.ytdlp.checkedAt = 'Updated just now';
-          settingsManager.patchSettings({
-            updates: { ytdlpLastUpdated: Date.now() } as any
-          });
+        const swap = this.swapBinarySafely(tmpPath, finalPath, ['--version']);
+        if (!swap.ok) {
+          this.state.tools.ytdlp.status = 'error';
+          this.state.tools.ytdlp.errorMessage = swap.error;
+          this.state.tools.ytdlp.retryable = true;
           this.broadcastState();
+          return;
+        }
+
+        this.state.tools.ytdlp.version = swap.version;
+        this.state.tools.ytdlp.status = 'upToDate';
+        this.state.tools.ytdlp.targetVersion = '';
+        this.state.tools.ytdlp.downloadUrl = '';
+        this.state.tools.ytdlp.progress = 100;
+        this.state.tools.ytdlp.errorMessage = '';
+        this.state.tools.ytdlp.checkedAt = 'Updated just now';
+        settingsManager.patchSettings({
+          updates: { ytdlpLastUpdated: Date.now() } as any
         });
+        this.broadcastState();
       } catch (err: any) {
         if (err.name === 'AbortError') return;
         this.state.tools.ytdlp.status = 'error';
@@ -656,37 +710,61 @@ class UpdatesManager {
 
             const found = findFiles(extractDir);
             if (found.ffmpeg && found.ffprobe) {
-              try {
-                fs.copyFileSync(found.ffmpeg, path.join(binDir, 'ffmpeg.exe'));
-                fs.copyFileSync(found.ffprobe, path.join(binDir, 'ffprobe.exe'));
-                fs.rmSync(extractDir, { recursive: true, force: true });
-                if (fs.existsSync(tmpZipPath)) fs.unlinkSync(tmpZipPath);
-              } catch (copyErr: any) {
+              const ffmpegDest = path.join(binDir, 'ffmpeg.exe');
+              const ffprobeDest = path.join(binDir, 'ffprobe.exe');
+              const ffmpegBak = `${ffmpegDest}.bak`;
+              const ffprobeBak = `${ffprobeDest}.bak`;
+
+              const ffmpegSwap = this.swapBinarySafely(found.ffmpeg, ffmpegDest, ['-version']);
+              if (!ffmpegSwap.ok) {
+                try { fs.rmSync(extractDir, { recursive: true, force: true }); } catch {}
+                try { if (fs.existsSync(tmpZipPath)) fs.unlinkSync(tmpZipPath); } catch {}
                 this.state.tools.ffmpeg.status = 'error';
-                this.state.tools.ffmpeg.errorMessage = copyErr.message || 'Failed to install binaries';
+                this.state.tools.ffmpeg.errorMessage = ffmpegSwap.error;
+                this.state.tools.ffmpeg.retryable = true;
                 this.broadcastState();
                 return;
               }
 
-              execFile(path.join(binDir, 'ffmpeg.exe'), ['-version'], (err, stdout) => {
-                const firstLine = stdout ? stdout.split(/\r?\n/)[0].trim() : '';
-                const match = firstLine.match(/ffmpeg version\s+([^\s]+)/i);
-                const installedDate = this.state.tools.ffmpeg.newBuildDate || new Date().toISOString().slice(0, 10);
-                this.state.tools.ffmpeg.version = match ? match[1] : 'Latest';
-                this.state.tools.ffmpeg.status = 'upToDate';
-                this.state.tools.ffmpeg.targetVersion = '';
-                this.state.tools.ffmpeg.newBuildDate = '';
-                this.state.tools.ffmpeg.newBuildSize = '';
-                this.state.tools.ffmpeg.downloadUrl = '';
-                this.state.tools.ffmpeg.checkedAt = 'Updated just now';
-                settingsManager.patchSettings({
-                  updates: {
-                    ffmpegInstalledBuildDate: installedDate,
-                    ffmpegLastUpdated: Date.now()
-                  } as any
-                });
+              const ffprobeSwap = this.swapBinarySafely(found.ffprobe, ffprobeDest, ['-version']);
+              if (!ffprobeSwap.ok) {
+                // Roll back ffmpeg too so the pair always matches
+                if (fs.existsSync(ffmpegBak)) {
+                  try { fs.copyFileSync(ffmpegBak, ffmpegDest); } catch {}
+                }
+                if (fs.existsSync(ffprobeBak)) {
+                  try { fs.copyFileSync(ffprobeBak, ffprobeDest); } catch {}
+                }
+                try { fs.rmSync(extractDir, { recursive: true, force: true }); } catch {}
+                try { if (fs.existsSync(tmpZipPath)) fs.unlinkSync(tmpZipPath); } catch {}
+                this.state.tools.ffmpeg.status = 'error';
+                this.state.tools.ffmpeg.errorMessage = ffprobeSwap.error;
+                this.state.tools.ffmpeg.retryable = true;
                 this.broadcastState();
+                return;
+              }
+
+              try { fs.rmSync(extractDir, { recursive: true, force: true }); } catch {}
+              try { if (fs.existsSync(tmpZipPath)) fs.unlinkSync(tmpZipPath); } catch {}
+
+              const firstLine = ffmpegSwap.version.split(/\r?\n/)[0].trim();
+              const match = firstLine.match(/ffmpeg version\s+([^\s]+)/i);
+              const installedDate = this.state.tools.ffmpeg.newBuildDate || new Date().toISOString().slice(0, 10);
+              this.state.tools.ffmpeg.version = match ? match[1] : 'Latest';
+              this.state.tools.ffmpeg.status = 'upToDate';
+              this.state.tools.ffmpeg.targetVersion = '';
+              this.state.tools.ffmpeg.newBuildDate = '';
+              this.state.tools.ffmpeg.newBuildSize = '';
+              this.state.tools.ffmpeg.downloadUrl = '';
+              this.state.tools.ffmpeg.errorMessage = '';
+              this.state.tools.ffmpeg.checkedAt = 'Updated just now';
+              settingsManager.patchSettings({
+                updates: {
+                  ffmpegInstalledBuildDate: installedDate,
+                  ffmpegLastUpdated: Date.now()
+                } as any
               });
+              this.broadcastState();
             } else {
               this.state.tools.ffmpeg.status = 'error';
               this.state.tools.ffmpeg.errorMessage = 'Could not find ffmpeg.exe in extracted archive';

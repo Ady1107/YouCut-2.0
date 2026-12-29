@@ -4,6 +4,11 @@ import path from 'path';
 import os from 'os';
 import { historyStore } from '../src/main/download/history';
 import { updatesManager } from '../src/main/config/updates';
+import {
+  parseBinaryVersion,
+  compareBinaryVersions,
+  shouldReplaceUserBinary
+} from '../src/main/config/paths';
 
 describe('History Store Playlist & Shorts Grouping', () => {
   it('records and returns playlist group metadata in HistoryStore', () => {
@@ -161,5 +166,68 @@ describe('Updates Manager Real State Inspection', () => {
     expect(same.status).toBe('upToDate');
     expect(same.targetVersion).toBe('');
     expect(same.downloadUrl).toBe('');
+  });
+
+  it('compares bundled vs user binary versions accurately for upgrades', () => {
+    expect(parseBinaryVersion('2026.12.12', 'yt-dlp.exe')).toBe('2026.12.12');
+    expect(parseBinaryVersion('deno 2.9.8 (release, x86_64-pc-windows-msvc)', 'deno.exe')).toBe('2.9.8');
+    expect(parseBinaryVersion('ffmpeg version 7.1-essentials_build-www.gyan.dev Copyright', 'ffmpeg.exe')).toBe(
+      '7.1-essentials_build-www.gyan.dev'
+    );
+
+    // Bundled newer -> replace
+    expect(shouldReplaceUserBinary('2026.12.12', '2026.10.26', 'yt-dlp.exe')).toBe(true);
+    expect(shouldReplaceUserBinary('9.1-essentials_build-www.gyan.dev', '7.1-essentials_build-www.gyan.dev', 'ffmpeg.exe')).toBe(true);
+    expect(shouldReplaceUserBinary('2.10.0', '2.9.8', 'deno.exe')).toBe(true);
+
+    // User newer -> NEVER overwrite
+    expect(shouldReplaceUserBinary('2026.10.26', '2026.12.12', 'yt-dlp.exe')).toBe(false);
+    expect(shouldReplaceUserBinary('7.1-essentials_build-www.gyan.dev', '9.1-essentials_build-www.gyan.dev', 'ffmpeg.exe')).toBe(false);
+
+    // Equal -> keep
+    expect(shouldReplaceUserBinary('2026.10.26', '2026.10.26', 'yt-dlp.exe')).toBe(false);
+    expect(shouldReplaceUserBinary('2.9.8', '2.9.8', 'deno.exe')).toBe(false);
+
+    // Missing or unreadable user copy -> replace
+    expect(shouldReplaceUserBinary('2026.10.26', null, 'yt-dlp.exe')).toBe(true);
+    // Unreadable bundled copy -> never overwrite
+    expect(shouldReplaceUserBinary(null, '2026.10.26', 'yt-dlp.exe')).toBe(false);
+
+    // Nightly date comparison
+    expect(compareBinaryVersions('N-128000-gabc-20261220', 'N-127579-gdef-20261016', 'ffmpeg.exe')).toBe(1);
+    expect(compareBinaryVersions('N-127579-gdef-20261016', 'N-128000-gabc-20261220', 'ffmpeg.exe')).toBe(-1);
+  });
+
+  it('rolls back to previous binary if updated binary is blocked (Smart App Control)', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'youcut-swap-test-'));
+    const finalPath = path.join(tmpDir, 'yt-dlp.exe');
+    const tmpPath = path.join(tmpDir, 'yt-dlp.exe.download');
+    try {
+      fs.writeFileSync(finalPath, 'OLD_GOOD_BINARY', 'utf-8');
+      fs.writeFileSync(tmpPath, 'NEW_BLOCKED_BINARY', 'utf-8');
+
+      let calls = 0;
+      const res = updatesManager.swapBinarySafely(tmpPath, finalPath, ['--version'], (p) => {
+        calls++;
+        // Pre-swap temp check passes, post-swap finalPath check simulates OS policy block (4551)
+        if (p === finalPath) {
+          const err: any = new Error('An Application Control policy has blocked this file (4551)');
+          err.code = 'EACCES';
+          throw err;
+        }
+        return '2026.12.12';
+      });
+
+      expect(calls).toBe(2);
+      expect(res.ok).toBe(false);
+      if (!res.ok) {
+        expect(res.error).toContain('Smart App Control');
+        expect(res.error).toContain('Kept your previous working version');
+      }
+      expect(fs.readFileSync(finalPath, 'utf-8')).toBe('OLD_GOOD_BINARY');
+      expect(fs.existsSync(tmpPath)).toBe(false);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

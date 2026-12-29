@@ -12,7 +12,12 @@ YouCut v2.0 incorporates third-party software and libraries subject to their res
 - Homepage: https://ffmpeg.org
 - Build flavor bundled: Gyan.dev essentials build (`7.1-essentials_build-www.gyan.dev`, compiled with `--enable-gpl --enable-version3`)
 - License: GNU General Public License (GPL) version 3 or later
-- Full license text: see `licenses/FFMPEG-LICENSE.txt` and `licenses/FFMPEG-GPL-3.0.txt` bundled with this application.
+- Full license text: see `licenses/FFMPEG-GPL-3.0.txt` (complete GNU GPL v3.0 text) and `licenses/FFMPEG-LICENSE.txt` (`ffmpeg -L` notice) bundled with this application.
+- Corresponding source code:
+  - FFmpeg 7.1 official release tarball: https://ffmpeg.org/releases/ffmpeg-7.1.tar.xz
+  - FFmpeg 7.1 source tag: https://git.ffmpeg.org/gitweb/ffmpeg.git/shortlog/refs/tags/n7.1
+  - Gyan.dev Windows build scripts & release source info: https://www.gyan.dev/ffmpeg/builds/ and https://github.com/GyanD/codexffmpeg/releases
+  - Source archive mirror for bundled GPL libraries is published alongside Gyan.dev releases; contact the distributor per GPLv3 Section 6 if you need a direct copy of the corresponding source for the exact build distributed here.
 
 ### Deno
 - Homepage: https://deno.land

@@ -35,6 +35,12 @@ win:
   icon: build/icon.ico
   artifactName: YouCut-Setup-${version}.${ext}
   signAndEditExecutable: true
+  signExts:
+    - "!deno.exe"
+    - "!d3dcompiler_47.dll"
+    - "!ffmpeg.exe"
+    - "!ffprobe.exe"
+    - "!yt-dlp.exe"
   signtoolOptions:
     publisherName: Ady1107
 

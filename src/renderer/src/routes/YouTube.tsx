@@ -895,10 +895,16 @@ export const YouTubeRoute: React.FC = () => {
                     src={`https://www.youtube.com/embed/${videoInfo.id}?enablejsapi=1${
                       typeof window !== 'undefined' && window.location.origin.startsWith('http')
                         ? `&origin=${encodeURIComponent(window.location.origin)}`
-                        : '&origin=https%3A%2F%2Fyoucut.local'
+                        : ''
                     }&widgetid=1&rel=0&autoplay=0`}
                     title={videoInfo.title}
                     referrerPolicy="strict-origin-when-cross-origin"
+                    onLoad={() => {
+                      iframeRef.current?.contentWindow?.postMessage(
+                        JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }),
+                        '*'
+                      );
+                    }}
                     className={`w-full h-full border-0 ${videoInfo.isVertical ? 'max-w-[300px] mx-auto rounded-[8px]' : ''}`}
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                     allowFullScreen

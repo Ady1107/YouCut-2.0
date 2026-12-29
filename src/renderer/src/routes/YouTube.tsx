@@ -892,8 +892,13 @@ export const YouTubeRoute: React.FC = () => {
                   <iframe
                     ref={iframeRef}
                     id="yt-player-iframe"
-                    src={`https://www.youtube.com/embed/${videoInfo.id}?enablejsapi=1&origin=${encodeURIComponent(typeof window !== 'undefined' ? window.location.origin : 'http://localhost')}&widgetid=1&rel=0&autoplay=0`}
+                    src={`https://www.youtube.com/embed/${videoInfo.id}?enablejsapi=1${
+                      typeof window !== 'undefined' && window.location.origin.startsWith('http')
+                        ? `&origin=${encodeURIComponent(window.location.origin)}`
+                        : '&origin=https%3A%2F%2Fyoucut.local'
+                    }&widgetid=1&rel=0&autoplay=0`}
                     title={videoInfo.title}
+                    referrerPolicy="strict-origin-when-cross-origin"
                     className={`w-full h-full border-0 ${videoInfo.isVertical ? 'max-w-[300px] mx-auto rounded-[8px]' : ''}`}
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                     allowFullScreen

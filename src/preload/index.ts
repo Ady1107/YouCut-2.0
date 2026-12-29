@@ -86,6 +86,7 @@ export interface IElectronAPI {
   // System shell
   openFolder: (filePath: string) => Promise<boolean>;
   openFile: (filePath: string) => Promise<boolean>;
+  openNotices: () => Promise<boolean>;
   openDirectoryDialog: (defaultPath?: string) => Promise<string | null>;
   getDefaultDownloadDir: (platform: string) => Promise<string>;
 
@@ -157,6 +158,7 @@ const api: IElectronAPI = {
 
   openFolder: (filePath) => ipcRenderer.invoke('shell:open-folder', filePath),
   openFile: (filePath) => ipcRenderer.invoke('shell:open-file', filePath),
+  openNotices: () => ipcRenderer.invoke('shell:open-notices'),
   openDirectoryDialog: (defaultPath) => ipcRenderer.invoke('dialog:open-directory', defaultPath),
   getDefaultDownloadDir: (platform) => ipcRenderer.invoke('downloads:get-default', platform),
 

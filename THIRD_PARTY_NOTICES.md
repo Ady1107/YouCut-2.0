@@ -10,7 +10,9 @@ YouCut v2.0 incorporates third-party software and libraries subject to their res
 
 ### FFmpeg and FFprobe
 - Homepage: https://ffmpeg.org
-- License: GNU Lesser General Public License (LGPL) version 2.1 or later / GNU General Public License (GPL) version 2 or later
+- Build flavor bundled: Gyan.dev essentials build (`7.1-essentials_build-www.gyan.dev`, compiled with `--enable-gpl --enable-version3`)
+- License: GNU General Public License (GPL) version 3 or later
+- Full license text: see `licenses/FFMPEG-LICENSE.txt` and `licenses/FFMPEG-GPL-3.0.txt` bundled with this application.
 
 ### Deno
 - Homepage: https://deno.land

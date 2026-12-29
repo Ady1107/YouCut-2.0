@@ -3,7 +3,6 @@ import { useNavigation } from '../context/NavigationContext';
 import { useTheme } from '../context/ThemeContext';
 import { writeClipboardText } from '../utils/clipboard';
 import {
-  ScissorsIcon,
   DownloadIcon,
   FilmIcon,
   RefreshCwIcon,
@@ -11,6 +10,7 @@ import {
   CopyIcon,
   ChevronDownIcon
 } from '../components/Icons';
+import youcutLogo from '../assets/youcut-icon.png';
 
 export const SettingsRoute: React.FC = () => {
   const { showToast } = useNavigation();
@@ -333,9 +333,12 @@ export const SettingsRoute: React.FC = () => {
                     {/* Header Row */}
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-11 h-11 rounded-[12px] bg-accent flex items-center justify-center shrink-0 shadow-sm">
-                          <ScissorsIcon size={22} className="stroke-[#1A0805]" strokeWidth={2.4} />
-                        </div>
+                        <img
+                          src={youcutLogo}
+                          alt="YouCut"
+                          className="w-11 h-11 rounded-[12px] shrink-0 shadow-sm select-none"
+                          draggable={false}
+                        />
                         <div className="min-w-0">
                           <div className="font-semibold text-base text-foreground tracking-tight leading-tight">
                             YouCut
@@ -1153,7 +1156,10 @@ export const SettingsRoute: React.FC = () => {
               {/* Version rows */}
               <div className="space-y-0 text-[13px]">
                 <div className="py-2.5 border-b border-divider flex items-center justify-between gap-3">
-                  <span className="text-foreground-muted font-medium">YouCut</span>
+                  <span className="text-foreground-muted font-medium flex items-center gap-2">
+                    <img src={youcutLogo} alt="" className="w-4 h-4 rounded-[4px] select-none" draggable={false} />
+                    <span>YouCut</span>
+                  </span>
                   <span className="font-semibold text-foreground">
                     v{updatesState?.tools?.youcut?.version || '2.0.0'}
                   </span>
@@ -1195,9 +1201,10 @@ export const SettingsRoute: React.FC = () => {
               <div className="flex items-center gap-3 mt-3 text-[12px] text-foreground-muted">
                 <a
                   href="#"
-                  onClick={(e) => {
+                  onClick={async (e) => {
                     e.preventDefault();
-                    showToast('Opening third-party licenses...', 'info');
+                    const ok = await window.api?.openNotices?.();
+                    if (!ok) showToast('THIRD_PARTY_NOTICES.md not found', 'error');
                   }}
                   className="hover:text-foreground transition-colors cursor-pointer"
                 >

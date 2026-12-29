@@ -2,7 +2,7 @@ import { spawn, ChildProcess } from 'child_process';
 import path from 'path';
 import fs from 'fs';
 import { BrowserWindow, Notification } from 'electron';
-import { getBinaryPath, getYouCutHome } from '../config/paths';
+import { getBinaryPath, getYouCutHome, getAppIconPath } from '../config/paths';
 import { settingsManager } from '../config/settings';
 import { validateOutputWithFFprobe } from './validator';
 import { historyStore } from './history';
@@ -1174,9 +1174,11 @@ class QueueManager {
     }
 
     if (this.notificationsEnabled && Notification?.isSupported?.()) {
+      const iconPath = getAppIconPath();
       new Notification({
         title: 'Download Completed',
-        body: item.title
+        body: item.title,
+        ...(fs.existsSync(iconPath) ? { icon: iconPath } : {})
       }).show();
     }
   }

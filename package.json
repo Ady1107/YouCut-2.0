@@ -16,7 +16,9 @@
     "preview": "electron-vite preview",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "fetch-binaries": "node scripts/fetch-binaries.mjs"
+    "fetch-binaries": "node scripts/fetch-binaries.mjs",
+    "prepare-icons": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/prepare-icons.ps1",
+    "dist": "npm run prepare-icons && npm run build && electron-builder --win nsis --x64"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
@@ -38,6 +40,7 @@
     "@vitejs/plugin-react": "^4.3.4",
     "autoprefixer": "^10.4.20",
     "electron": "^33.2.0",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^2.3.0",
     "playwright": "^1.49.0",
     "postcss": "^8.4.49",

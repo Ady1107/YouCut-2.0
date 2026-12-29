@@ -2,7 +2,7 @@ import { app, BrowserWindow, shell, ipcMain, clipboard, session, dialog } from '
 import { join } from 'path';
 import fs from 'fs';
 import { exec, execFile, execFileSync } from 'child_process';
-import { getYouCutHome, getBinaryPath, getDefaultDownloadsDir } from './config/paths';
+import { APP_ID, getYouCutHome, getBinaryPath, getDefaultDownloadsDir, getAppIconPath, getThirdPartyNoticesPath, ensureBundledBinariesInUserHome } from './config/paths';
 import { settingsManager } from './config/settings';
 import { updatesManager, ToolId } from './config/updates';
 import { queueManager } from './download/queue';
@@ -17,6 +17,22 @@ try {
   app?.setPath?.('userData', youcutHome);
 } catch (e) {
   console.warn('[Main] Failed to set userData path:', e);
+}
+
+// Set Windows AppUserModelId to match electron-builder appId for taskbar icon & notifications
+try {
+  app?.setAppUserModelId?.(APP_ID);
+} catch (e) {
+  console.warn('[Main] Failed to set AppUserModelId:', e);
+}
+
+// Seed bundled binaries into YOUCUT_HOME/bin on first run (never overwrites user-updated binaries)
+if (!process.env.VITEST) {
+  try {
+    ensureBundledBinariesInUserHome();
+  } catch (e) {
+    console.warn('[Main] Failed to seed bundled binaries:', e);
+  }
 }
 
 // Configure graphics rendering: disable hardware acceleration safely without breaking software rasterizer fallback
@@ -96,6 +112,7 @@ function createWindow(): void {
     autoHideMenuBar: true,
     backgroundColor: '#0B0C10',
     title: 'YouCut v2.0',
+    icon: getAppIconPath(),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: false,
@@ -107,6 +124,20 @@ function createWindow(): void {
   mainWindow.on('ready-to-show', () => {
     mainWindow?.show();
   });
+
+  // Provide a valid HTTPS Referer for YouTube iframe embeds when loaded from file:// (fixes Error 153)
+  mainWindow.webContents.session.webRequest.onBeforeSendHeaders(
+    { urls: ['https://www.youtube.com/embed/*', 'https://www.youtube-nocookie.com/embed/*', 'https://*.youtube.com/*'] },
+    (details, callback) => {
+      const headers = { ...details.requestHeaders };
+      const ref = headers['Referer'] || headers['referer'] || '';
+      if (!ref || ref.startsWith('file://') || ref === 'null') {
+        headers['Referer'] = 'https://youcut.local/';
+        delete headers['referer'];
+      }
+      callback({ requestHeaders: headers });
+    }
+  );
 
   // CSP allowing YouTube embeds, API, and video streaming
   mainWindow.webContents.session.webRequest.onHeadersReceived((details, callback) => {
@@ -215,6 +246,14 @@ ipcMain.handle('shell:open-folder', (_event, filePath: string) => {
 ipcMain.handle('shell:open-file', async (_event, filePath: string) => {
   if (filePath && fs.existsSync(filePath)) {
     await shell.openPath(filePath);
+    return true;
+  }
+  return false;
+});
+ipcMain.handle('shell:open-notices', async () => {
+  const noticesPath = getThirdPartyNoticesPath();
+  if (fs.existsSync(noticesPath)) {
+    await shell.openPath(noticesPath);
     return true;
   }
   return false;

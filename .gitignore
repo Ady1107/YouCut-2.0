@@ -20,6 +20,11 @@ cookies*.txt
 .env
 .env.*
 !.env.example
+*.pfx
+*.p12
+*.cer
+*.key
+*.pem
 
 # User data
 user-data/

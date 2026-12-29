@@ -2,7 +2,6 @@ import fs from 'fs';
 import path from 'path';
 import { execFile } from 'child_process';
 import { getBinaryPath, getYouCutHome } from '../config/paths';
-import { settingsManager } from '../config/settings';
 import { PlaylistDetectResult, PlaylistInfo, PlaylistEntry } from '../../shared/types';
 import { sanitizeFilename } from '../../shared/filename';
 
@@ -67,7 +66,6 @@ export async function fetchPlaylistInfo(url: string): Promise<PlaylistInfo> {
   }
 
   const denoPath = getBinaryPath('deno');
-  const settings = settingsManager.getSettings();
   const args = [
     '-4',
     '--socket-timeout',
@@ -78,12 +76,6 @@ export async function fetchPlaylistInfo(url: string): Promise<PlaylistInfo> {
   ];
   if (fs.existsSync(denoPath)) {
     args.push('--js-runtimes', `deno:${denoPath}`);
-  }
-
-  if (settings.cookies?.file && fs.existsSync(settings.cookies.file)) {
-    args.push('--cookies', settings.cookies.file);
-  } else if (settings.cookies?.browser && settings.cookies.browser !== 'none') {
-    args.push('--cookies-from-browser', settings.cookies.browser.toLowerCase());
   }
 
   args.push(cleanUrl);

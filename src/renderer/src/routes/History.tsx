@@ -11,14 +11,13 @@ import {
   TrashIcon,
   FolderIcon,
   PlayIcon,
-  YouTubeIcon,
-  InstagramIcon,
-  FacebookIcon,
   ChevronDownIcon,
   CheckIcon,
   RefreshCwIcon
 } from '../components/Icons';
 import { secondsToMs } from '../utils/time';
+import { PlatformFilterTabs } from '../components/PlatformFilterTabs';
+import { PLATFORM_STYLES, PlatformFilter } from '../utils/platform';
 
 export interface HistoryRecord {
   id: string;
@@ -52,32 +51,6 @@ interface HistoryGroup {
   downloadedAt: number;
   folderPath: string;
 }
-
-type PlatformFilter = 'all' | 'youtube' | 'instagram' | 'facebook';
-
-const PLATFORM_STYLES: Record<
-  'youtube' | 'instagram' | 'facebook',
-  { label: string; bg: string; text: string; icon: React.ComponentType<{ size?: number; className?: string }> }
-> = {
-  youtube: {
-    label: 'YouTube',
-    bg: 'bg-[var(--accent-youtube-tint)]',
-    text: 'text-[var(--accent-youtube-tint-text)]',
-    icon: YouTubeIcon
-  },
-  instagram: {
-    label: 'Instagram',
-    bg: 'bg-[var(--accent-instagram-tint)]',
-    text: 'text-[var(--accent-instagram-tint-text)]',
-    icon: InstagramIcon
-  },
-  facebook: {
-    label: 'Facebook',
-    bg: 'bg-[var(--accent-facebook-tint)]',
-    text: 'text-[var(--accent-facebook-tint-text)]',
-    icon: FacebookIcon
-  }
-};
 
 export const HistoryRoute: React.FC = () => {
   const { currentRoute, navigate, showToast } = useNavigation();
@@ -419,48 +392,14 @@ export const HistoryRoute: React.FC = () => {
             )}
           </label>
 
-          <div
-            role="tablist"
-            aria-label="Filter history by platform"
-            className="inline-flex flex-none self-start md:self-auto items-center gap-1 p-1 rounded-[14px] bg-inset border border-border-subtle max-w-full overflow-x-auto"
-          >
-            {(['all', 'youtube', 'instagram', 'facebook'] as const).map((filter) => {
-              const isSelected = platformFilter === filter;
-              const count = summaryStats.platformCounts[filter];
-              const label = filter === 'all' ? 'All' : PLATFORM_STYLES[filter].label;
-
-              return (
-                <button
-                  key={filter}
-                  type="button"
-                  role="tab"
-                  aria-selected={isSelected}
-                  onClick={() => setPlatformFilter(filter)}
-                  className={`relative h-9 px-3 rounded-[10px] text-xs font-medium flex items-center gap-1.5 whitespace-nowrap flex-none transition-colors select-none cursor-pointer ${
-                    isSelected
-                      ? 'text-foreground font-semibold'
-                      : 'text-foreground-muted hover:text-foreground'
-                  }`}
-                >
-                  {isSelected && (
-                    <motion.span
-                      layoutId="history-platform-pill"
-                      transition={prefersReducedMotion ? { duration: 0 } : { type: 'spring', stiffness: 450, damping: 34 }}
-                      className="absolute inset-0 rounded-[10px] bg-card border border-border-strong shadow-sm"
-                    />
-                  )}
-                  <span className="relative z-10">{label}</span>
-                  <span
-                    className={`relative z-10 text-[11px] font-mono tabular-nums px-1.5 rounded-full ${
-                      isSelected ? 'bg-surface text-foreground-subtle' : 'text-foreground-subtle/80'
-                    }`}
-                  >
-                    {count}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+          <PlatformFilterTabs
+            activePlatform={platformFilter}
+            counts={summaryStats.platformCounts}
+            onSelect={setPlatformFilter}
+            layoutId="history-platform-pill"
+            ariaLabel="Filter history by platform"
+            className="md:self-auto"
+          />
         </div>
 
         {/* History Items or Empty State */}
@@ -534,7 +473,7 @@ export const HistoryRoute: React.FC = () => {
                         : { duration: 0.2, delay: Math.min(entryIdx, 6) * 0.03 }
                     }
                   >
-                    <Card className="p-4 sm:p-5 bg-card border-border hover:border-border-strong flex flex-col gap-3 shadow-sm transition-colors rounded-[18px] group">
+                    <Card className={`p-4 sm:p-5 bg-card border-border ${pStyle.hoverBorder} flex flex-col gap-3 shadow-sm transition-colors rounded-[18px] group`}>
                       <div className="flex items-start gap-3.5 min-w-0">
                         {/* Platform Media Tile */}
                         <div
@@ -562,6 +501,7 @@ export const HistoryRoute: React.FC = () => {
                             <span
                               className={`px-2 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap ${pStyle.bg} ${pStyle.text}`}
                             >
+                              <PIcon size={11} />
                               <span>{pStyle.label}</span>
                             </span>
                             <span className="px-2 py-0.5 rounded-[6px] bg-chip-bg text-chip-text text-[11px] font-mono font-medium border border-border-subtle whitespace-nowrap">
@@ -643,7 +583,7 @@ export const HistoryRoute: React.FC = () => {
                       ? { duration: 0 }
                       : { duration: 0.2, delay: Math.min(entryIdx, 6) * 0.03 }
                   }
-                  className="rounded-[18px] bg-card border border-border hover:border-border-strong overflow-hidden shadow-sm transition-colors"
+                  className={`rounded-[18px] bg-card border border-border ${pStyle.hoverBorder} overflow-hidden shadow-sm transition-colors`}
                 >
                   {/* Clickable Playlist Group Header */}
                   <div

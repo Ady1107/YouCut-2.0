@@ -3,7 +3,6 @@ import { useNavigation } from '../context/NavigationContext';
 import { useTheme } from '../context/ThemeContext';
 import { writeClipboardText } from '../utils/clipboard';
 import {
-  ScissorsIcon,
   DownloadIcon,
   FilmIcon,
   RefreshCwIcon,
@@ -11,6 +10,7 @@ import {
   CopyIcon,
   ChevronDownIcon
 } from '../components/Icons';
+import youcutLogo from '../assets/youcut-icon.png';
 
 export const SettingsRoute: React.FC = () => {
   const { showToast } = useNavigation();
@@ -34,12 +34,6 @@ export const SettingsRoute: React.FC = () => {
   const [formatDropdownOpen, setFormatDropdownOpen] = useState<boolean>(false);
   const [trimMode, setTrimMode] = useState<string>('Auto (recommended)');
   const [trimDropdownOpen, setTrimDropdownOpen] = useState<boolean>(false);
-
-  // Cookies state
-  const [cookieBrowser, setCookieBrowser] = useState<string>('None');
-  const [browserDropdownOpen, setBrowserDropdownOpen] = useState<boolean>(false);
-  const [cookieFile, setCookieFile] = useState<string>('');
-  const [cookieStatus, setCookieStatus] = useState<string>('');
 
   // Toggles state
   const [youcutAutoUpdate, setYoucutAutoUpdate] = useState<boolean>(true);
@@ -86,11 +80,6 @@ export const SettingsRoute: React.FC = () => {
             const tm = s.downloads.trimMode;
             setTrimMode(tm === 'exact' ? 'Exact (slower)' : tm === 'fast' ? 'Fast (keyframes)' : 'Auto (recommended)');
           }
-          if (s.cookies?.browser) {
-            const b = s.cookies.browser;
-            setCookieBrowser(b === 'none' ? 'None' : b.charAt(0).toUpperCase() + b.slice(1));
-          }
-          if (s.cookies?.file) setCookieFile(s.cookies.file);
           if (s.updates?.app?.checkOnStartup !== undefined) setYoucutAutoUpdate(s.updates.app.checkOnStartup);
           if (s.updates?.ytdlp?.autoUpdate !== undefined) setYtdlpAutoUpdate(s.updates.ytdlp.autoUpdate);
           if (s.updates?.ffmpeg?.autoUpdate !== undefined) setFfmpegAutoUpdate(s.updates.ffmpeg.autoUpdate);
@@ -111,42 +100,6 @@ export const SettingsRoute: React.FC = () => {
       }
     } catch {
       showToast('Could not open folder picker', 'error');
-    }
-  };
-
-  const handleBrowseCookieFile = async () => {
-    try {
-      if (window.api?.browseCookiesFile) {
-        const file = await window.api.browseCookiesFile();
-        if (file) {
-          setCookieFile(file);
-          setCookieBrowser('None');
-          window.api.patchSettings?.({ cookies: { file, browser: 'none' } });
-          showToast('Loaded cookies.txt file', 'success');
-        }
-      }
-    } catch {
-      showToast('Could not open file picker', 'error');
-    }
-  };
-
-  const handleClearCookieFile = () => {
-    setCookieFile('');
-    window.api.patchSettings?.({ cookies: { file: null } });
-    showToast('Cleared cookies.txt path', 'info');
-  };
-
-  const handleSelectBrowser = async (b: string) => {
-    setCookieBrowser(b);
-    setBrowserDropdownOpen(false);
-    setCookieFile('');
-    window.api.patchSettings?.({ cookies: { browser: b.toLowerCase(), file: null } });
-    if (b !== 'None' && window.api?.checkBrowserCookies) {
-      setCookieStatus('Checking...');
-      const res = await window.api.checkBrowserCookies(b);
-      setCookieStatus(res);
-    } else {
-      setCookieStatus('');
     }
   };
 
@@ -326,6 +279,10 @@ export const SettingsRoute: React.FC = () => {
               const releaseNotes = youcut?.releaseNotes || '';
               const publishedDate = youcut?.newBuildDate || '';
               const buildSize = youcut?.newBuildSize || '';
+              const progress = youcut?.progress || 0;
+              const speed = youcut?.speed || '';
+              const releaseUrl = youcut?.releaseUrl || '';
+              const errorMessage = youcut?.errorMessage || '';
 
               return (
                 <div id="update-card-youcut" className="w-full min-h-[288px] rounded-[20px] p-5 border border-border bg-card flex flex-col justify-between box-border shadow-sm">
@@ -333,9 +290,12 @@ export const SettingsRoute: React.FC = () => {
                     {/* Header Row */}
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-11 h-11 rounded-[12px] bg-accent flex items-center justify-center shrink-0 shadow-sm">
-                          <ScissorsIcon size={22} className="stroke-[#1A0805]" strokeWidth={2.4} />
-                        </div>
+                        <img
+                          src={youcutLogo}
+                          alt="YouCut"
+                          className="w-11 h-11 object-contain shrink-0 select-none"
+                          draggable={false}
+                        />
                         <div className="min-w-0">
                           <div className="font-semibold text-base text-foreground tracking-tight leading-tight">
                             YouCut
@@ -348,6 +308,26 @@ export const SettingsRoute: React.FC = () => {
                         <div className="h-6 px-2.5 rounded-full bg-status-warningTint flex items-center gap-1.5 text-[12px] font-medium text-status-warning whitespace-nowrap shrink-0">
                           <span className="w-1.5 h-1.5 rounded-full bg-status-warning" />
                           <span>Update available</span>
+                        </div>
+                      ) : status === 'downloading' ? (
+                        <div className="h-6 px-2.5 rounded-full bg-accent-tint flex items-center gap-1.5 text-[12px] font-medium text-accent-tintText whitespace-nowrap shrink-0">
+                          <span className="w-1.5 h-1.5 rounded-full bg-accent animate-pulse" />
+                          <span>Updating</span>
+                        </div>
+                      ) : status === 'installing' ? (
+                        <div className="h-6 px-2.5 rounded-full bg-accent-tint flex items-center gap-1.5 text-[12px] font-medium text-accent-tintText whitespace-nowrap shrink-0">
+                          <RefreshCwIcon size={12} className="animate-spin" />
+                          <span>Installing</span>
+                        </div>
+                      ) : status === 'waitingForIdle' ? (
+                        <div className="h-6 px-2.5 rounded-full bg-status-warningTint flex items-center gap-1.5 text-[12px] font-medium text-status-warning whitespace-nowrap shrink-0">
+                          <span className="w-1.5 h-1.5 rounded-full bg-status-warning" />
+                          <span>Waiting</span>
+                        </div>
+                      ) : status === 'error' ? (
+                        <div className="h-6 px-2.5 rounded-full bg-status-dangerTint flex items-center gap-1.5 text-[12px] font-medium text-status-danger whitespace-nowrap shrink-0">
+                          <span className="w-1.5 h-1.5 rounded-full bg-status-danger" />
+                          <span>Error</span>
                         </div>
                       ) : status === 'checking' ? (
                         <div className="h-6 px-2.5 rounded-full bg-surface flex items-center gap-1.5 text-[12px] font-medium text-foreground-muted whitespace-nowrap shrink-0">
@@ -365,7 +345,47 @@ export const SettingsRoute: React.FC = () => {
                     <div className="text-[12.5px] text-foreground-muted mt-3 truncate" title={checkedAt}>{checkedAt}</div>
 
                     {/* Middle State */}
-                    {status === 'available' ? (
+                    {status === 'downloading' ? (
+                      <div className="mt-5 flex flex-col gap-2">
+                        <div className="w-full h-1.5 rounded-full bg-track overflow-hidden">
+                          <div
+                            className="h-full bg-accent rounded-full transition-all duration-300"
+                            style={{ width: `${Math.max(2, Math.min(100, progress))}%` }}
+                          />
+                        </div>
+                        <div className="flex items-center justify-between text-[12px] font-mono tabular-nums text-foreground-muted">
+                          <span className="truncate">Downloading {targetVer || 'update'}</span>
+                          <span className="shrink-0">
+                            {progress}%{speed ? ` · ${speed}` : ''}
+                          </span>
+                        </div>
+                      </div>
+                    ) : status === 'installing' ? (
+                      <div className="mt-5 flex items-center gap-2 text-[13px] text-foreground font-medium">
+                        <RefreshCwIcon size={14} className="animate-spin text-accent shrink-0" />
+                        <span>{speed === 'Restarting...' ? 'Installing & restarting YouCut...' : 'Verifying installer integrity...'}</span>
+                      </div>
+                    ) : status === 'waitingForIdle' ? (
+                      <div className="mt-5 text-[13px] text-status-warning leading-snug">
+                        Waiting for active downloads to finish before installing {targetVer}.
+                      </div>
+                    ) : status === 'error' ? (
+                      <div className="mt-5 flex flex-col gap-1.5">
+                        <div className="text-[12.5px] text-status-danger leading-snug">
+                          {errorMessage || 'Could not install update.'}
+                        </div>
+                        {releaseUrl && (
+                          <a
+                            href={releaseUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-[12px] text-accent-tintText font-medium hover:underline w-fit"
+                          >
+                            Open release page →
+                          </a>
+                        )}
+                      </div>
+                    ) : status === 'available' ? (
                       <div className="mt-5 flex flex-col gap-1.5">
                         <div className="flex items-center justify-between gap-2 text-[13px]">
                           <span className="text-foreground font-medium truncate">
@@ -383,7 +403,7 @@ export const SettingsRoute: React.FC = () => {
                         </div>
                         {publishedDate && (
                           <div className="text-[11.5px] text-foreground-muted">
-                            Released {publishedDate} · opens GitHub release
+                            Released {publishedDate} · downloads &amp; installs in app
                           </div>
                         )}
                         {showYouCutNotes && releaseNotes && (
@@ -438,18 +458,38 @@ export const SettingsRoute: React.FC = () => {
                     </div>
 
                     {/* Bottom Button */}
-                    {status === 'available' ? (
+                    {status === 'downloading' || status === 'waitingForIdle' ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          window.api?.cancelUpdate?.('youcut');
+                          showToast('YouCut update cancelled', 'info');
+                        }}
+                        className="w-full h-11 rounded-[12px] border border-border-strong bg-surface text-foreground text-sm font-medium flex items-center justify-center hover:bg-surface-hover active:scale-98 transition-all cursor-pointer"
+                      >
+                        Cancel update
+                      </button>
+                    ) : status === 'installing' ? (
+                      <button
+                        type="button"
+                        disabled
+                        className="w-full h-11 rounded-[12px] border border-border-strong bg-surface text-foreground-muted text-sm font-medium flex items-center justify-center gap-2 opacity-70 cursor-not-allowed"
+                      >
+                        <RefreshCwIcon size={15} className="animate-spin" />
+                        <span>Installing...</span>
+                      </button>
+                    ) : status === 'available' || status === 'error' ? (
                       <button
                         type="button"
                         onClick={() => {
                           window.api?.applyUpdate?.('youcut');
-                          showToast(`Opening YouCut ${targetVer || 'latest'} release on GitHub...`, 'info');
+                          showToast(`Downloading YouCut ${targetVer || 'update'}...`, 'info');
                         }}
-                        title={`Open YouCut ${targetVer || 'latest'} release page on GitHub`}
+                        title={`Download and install YouCut ${targetVer || 'latest'} inside the app`}
                         className="w-full h-11 rounded-[12px] bg-accent text-onAccent text-sm font-semibold flex items-center justify-center gap-2 hover:brightness-105 active:scale-98 transition-all shadow-sm cursor-pointer"
                       >
                         <DownloadIcon size={17} strokeWidth={2.4} />
-                        <span>Update now</span>
+                        <span>{status === 'error' ? 'Retry update' : 'Update now'}</span>
                       </button>
                     ) : (
                       <button
@@ -810,12 +850,11 @@ export const SettingsRoute: React.FC = () => {
           </div>
         </section>
 
-        {/* Below: Two Equal Columns */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
-          {/* Left Column: Appearance + Downloads */}
-          <div className="flex flex-col gap-5">
-            {/* Appearance Card */}
-            <div className="rounded-[20px] p-5 border border-[#232733] bg-[#14161D] box-border shadow-sm">
+        {/* Below: Balanced Layout — Appearance | About on top, Downloads full width */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
+          {/* Appearance Card */}
+          <div className="rounded-[20px] p-5 border border-[#232733] bg-[#14161D] box-border shadow-sm flex flex-col justify-between">
+            <div>
               <h3 className="text-[18px] font-semibold text-foreground tracking-tight">Appearance</h3>
               <p className="text-[13px] text-foreground-muted mt-0.5 mb-4">
                 Choose how YouCut looks.
@@ -830,7 +869,7 @@ export const SettingsRoute: React.FC = () => {
                   onClick={() => setTheme('dark')}
                   className={`h-[104px] rounded-[16px] p-2.5 flex flex-col justify-between cursor-pointer border transition-all ${
                     theme === 'dark'
-                      ? 'border-accent bg-[#1C1413] shadow-sm'
+                      ? 'border-accent bg-accent-tint shadow-sm'
                       : 'border-[#2A2E3B] bg-[#14161D] hover:border-[#383D4E]'
                   }`}
                 >
@@ -859,7 +898,7 @@ export const SettingsRoute: React.FC = () => {
                   onClick={() => setTheme('light')}
                   className={`h-[104px] rounded-[16px] p-2.5 flex flex-col justify-between cursor-pointer border transition-all ${
                     theme === 'light'
-                      ? 'border-accent bg-[#1C1413] shadow-sm'
+                      ? 'border-accent bg-accent-tint shadow-sm'
                       : 'border-[#2A2E3B] bg-[#14161D] hover:border-[#383D4E]'
                   }`}
                 >
@@ -888,7 +927,7 @@ export const SettingsRoute: React.FC = () => {
                   onClick={() => setTheme('system')}
                   className={`h-[104px] rounded-[16px] p-2.5 flex flex-col justify-between cursor-pointer border transition-all ${
                     theme === 'system'
-                      ? 'border-accent bg-[#1C1413] shadow-sm'
+                      ? 'border-accent bg-accent-tint shadow-sm'
                       : 'border-[#2A2E3B] bg-[#14161D] hover:border-[#383D4E]'
                   }`}
                 >
@@ -917,311 +956,219 @@ export const SettingsRoute: React.FC = () => {
                 </div>
               </div>
             </div>
+          </div>
 
-            {/* Downloads Card */}
-            <div className="rounded-[20px] p-5 border border-[#232733] bg-[#14161D] box-border shadow-sm">
-              <h3 className="text-[18px] font-semibold text-foreground tracking-tight">Downloads</h3>
-              <p className="text-[13px] text-foreground-muted mt-0.5 mb-4">
-                Defaults used for every new download.
-              </p>
+          {/* About Card */}
+          <div className="rounded-[20px] p-5 border border-[#232733] bg-[#14161D] box-border shadow-sm">
+            <h3 className="text-[18px] font-semibold text-foreground tracking-tight">About</h3>
+            <p className="text-[13px] text-foreground-muted mt-0.5 mb-4">
+              Version information for support.
+            </p>
 
-              {/* Default Output Folder */}
-              <div className="mb-4">
-                <div className="text-[12px] font-medium text-foreground-muted mb-1.5">
-                  Default output folder
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    readOnly
-                    value={outputFolder}
-                    className="flex-1 h-11 px-3.5 rounded-[12px] border border-[#2A2E3B] bg-[#0F1116] text-[13px] text-foreground font-mono truncate outline-none select-all focus:border-accent"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleBrowseFolder}
-                    className="h-11 px-4 rounded-[12px] border border-[#2A2E3B] bg-[#1B1E27] text-foreground text-[13px] font-medium hover:bg-[#222632] active:scale-98 transition-all shrink-0 cursor-pointer"
-                  >
-                    Browse
-                  </button>
-                </div>
+            {/* Version rows */}
+            <div className="space-y-0 text-[13px]">
+              <div className="py-2.5 border-b border-divider flex items-center justify-between gap-3">
+                <span className="text-foreground-muted font-medium flex items-center gap-2">
+                  <img src={youcutLogo} alt="" className="w-4 h-4 object-contain select-none" draggable={false} />
+                  <span>YouCut</span>
+                </span>
+                <span className="font-semibold text-foreground">
+                  v{updatesState?.tools?.youcut?.version || '2.0.0'}
+                </span>
               </div>
-
-              {/* Stepper + Video Format Row */}
-              <div className="grid grid-cols-2 gap-4 mb-4">
-                <div>
-                  <div className="text-[12px] font-medium text-foreground-muted mb-1.5">
-                    Concurrent download fragments
-                  </div>
-                  <div className="h-11 rounded-[12px] border border-[#2A2E3B] bg-[#0F1116] flex items-center justify-between px-3">
-                    <button
-                      type="button"
-                      onClick={() => handleStepFragments(-1)}
-                      className="w-7 h-7 flex items-center justify-center text-foreground hover:text-accent font-bold text-base cursor-pointer select-none active:scale-90 transition-transform"
-                    >
-                      −
-                    </button>
-                    <span className="text-[13px] font-semibold text-foreground tabular-nums">
-                      {fragments}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleStepFragments(1)}
-                      className="w-7 h-7 flex items-center justify-center text-foreground hover:text-accent font-bold text-base cursor-pointer select-none active:scale-90 transition-transform"
-                    >
-                      +
-                    </button>
-                  </div>
-                  <div className="text-[11.5px] text-foreground-muted mt-1">
-                    More fragments download faster.
-                  </div>
-                </div>
-
-                <div className="relative">
-                  <div className="text-[12px] font-medium text-foreground-muted mb-1.5">
-                    Default video format
-                  </div>
-                  <div
-                    onClick={() => setFormatDropdownOpen(!formatDropdownOpen)}
-                    className="h-11 rounded-[12px] border border-[#2A2E3B] bg-[#0F1116] px-3.5 flex items-center justify-between text-[13px] font-medium text-foreground cursor-pointer hover:border-[#383D4E] transition-colors"
-                  >
-                    <span>{defaultFormat}</span>
-                    <ChevronDownIcon size={16} className="text-foreground-muted" />
-                  </div>
-                  {formatDropdownOpen && (
-                    <div className="absolute top-[72px] left-0 w-full rounded-[12px] border border-[#2A2E3B] bg-[#14161D] py-1 z-30 shadow-xl">
-                      {['MP4', 'MOV'].map((fmt) => (
-                        <div
-                          key={fmt}
-                          onClick={() => {
-                            setDefaultFormat(fmt);
-                            setFormatDropdownOpen(false);
-                            window.api?.patchSettings?.({ downloads: { defaultVideoFormat: fmt.toLowerCase() } });
-                          }}
-                          className={`px-3.5 py-2 text-[13px] font-medium cursor-pointer hover:bg-[#1F232D] ${
-                            defaultFormat === fmt ? 'text-accent font-semibold' : 'text-foreground'
-                          }`}
-                        >
-                          {fmt}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
+              <div className="py-2.5 border-b border-divider flex items-center justify-between gap-3">
+                <span className="text-foreground-muted font-medium">yt-dlp</span>
+                <span className="font-semibold text-foreground font-mono">
+                  {updatesState?.tools?.ytdlp?.version ? `v${updatesState.tools.ytdlp.version.replace(/^v/, '')}` : 'Checking...'}
+                </span>
               </div>
-
-              {/* Default Trim Mode */}
-              <div className="relative">
-                <div className="text-[12px] font-medium text-foreground-muted mb-1.5">
-                  Default trim mode
-                </div>
-                <div
-                  onClick={() => setTrimDropdownOpen(!trimDropdownOpen)}
-                  className="h-11 rounded-[12px] border border-[#2A2E3B] bg-[#0F1116] px-3.5 flex items-center justify-between text-[13px] font-medium text-foreground cursor-pointer hover:border-[#383D4E] transition-colors"
+              <div className="py-2.5 border-b border-divider flex items-center justify-between gap-3">
+                <span className="text-foreground-muted font-medium">FFmpeg</span>
+                <span
+                  className="font-mono text-[12px] text-foreground select-all truncate max-w-[260px]"
+                  title={updatesState?.tools?.ffmpeg?.version || ''}
                 >
-                  <span>{trimMode}</span>
-                  <ChevronDownIcon size={16} className="text-foreground-muted" />
-                </div>
-                {trimDropdownOpen && (
-                  <div className="absolute top-[72px] left-0 w-full rounded-[12px] border border-[#2A2E3B] bg-[#14161D] py-1 z-30 shadow-xl">
-                    {[
-                      { label: 'Auto (recommended)', value: 'auto' },
-                      { label: 'Fast (keyframes)', value: 'fast' },
-                      { label: 'Exact (slower)', value: 'exact' }
-                    ].map((opt) => (
-                      <div
-                        key={opt.value}
-                        onClick={() => {
-                          setTrimMode(opt.label);
-                          setTrimDropdownOpen(false);
-                          window.api?.patchSettings?.({ downloads: { trimMode: opt.value } });
-                        }}
-                        className={`px-3.5 py-2 text-[13px] font-medium cursor-pointer hover:bg-[#1F232D] ${
-                          trimMode === opt.label ? 'text-accent font-semibold' : 'text-foreground'
-                        }`}
-                      >
-                        {opt.label}
-                      </div>
-                    ))}
-                  </div>
-                )}
+                  {updatesState?.tools?.ffmpeg?.version || 'Checking...'}
+                </span>
               </div>
+              <div className="py-2.5 border-b border-divider flex items-center justify-between gap-3">
+                <span className="text-foreground-muted font-medium">JS Runtime</span>
+                <span className={`font-semibold ${jsRuntimeLabel.startsWith('None') ? 'text-status-danger' : 'text-foreground'}`}>
+                  {jsRuntimeLabel}
+                </span>
+              </div>
+            </div>
+
+            {/* Copy Diagnostics Button */}
+            <button
+              type="button"
+              onClick={handleCopyDiagnostics}
+              className="h-11 px-4 rounded-[12px] border border-[#2A2E3B] bg-[#1B1E27] text-foreground text-[13px] font-medium flex items-center gap-2 hover:bg-[#222632] active:scale-98 transition-all cursor-pointer mt-4"
+            >
+              <CopyIcon size={15} />
+              <span>Copy diagnostics</span>
+            </button>
+
+            {/* Links */}
+            <div className="flex items-center gap-3 mt-3 text-[12px] text-foreground-muted">
+              <a
+                href="#"
+                onClick={async (e) => {
+                  e.preventDefault();
+                  const ok = await window.api?.openNotices?.();
+                  if (!ok) showToast('THIRD_PARTY_NOTICES.md not found', 'error');
+                }}
+                className="hover:text-foreground transition-colors cursor-pointer"
+              >
+                Licenses
+              </a>
+              <span>·</span>
+              <a
+                href="https://github.com/Ady1107/YouCut-2.0"
+                target="_blank"
+                rel="noreferrer"
+                className="hover:text-foreground transition-colors cursor-pointer"
+              >
+                GitHub
+              </a>
+              <span>·</span>
+              <a
+                href="https://github.com/Ady1107/YouCut-2.0/issues"
+                target="_blank"
+                rel="noreferrer"
+                className="hover:text-foreground transition-colors cursor-pointer"
+              >
+                Report an issue
+              </a>
+            </div>
+          </div>
+        </div>
+
+        {/* Downloads Card (Full Width) */}
+        <div className="rounded-[20px] p-5 border border-[#232733] bg-[#14161D] box-border shadow-sm mt-5">
+          <h3 className="text-[18px] font-semibold text-foreground tracking-tight">Downloads</h3>
+          <p className="text-[13px] text-foreground-muted mt-0.5 mb-4">
+            Defaults used for every new download.
+          </p>
+
+          {/* Default Output Folder */}
+          <div className="mb-4">
+            <div className="text-[12px] font-medium text-foreground-muted mb-1.5">
+              Default output folder
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                readOnly
+                value={outputFolder}
+                className="flex-1 h-11 px-3.5 rounded-[12px] border border-[#2A2E3B] bg-[#0F1116] text-[13px] text-foreground font-mono truncate outline-none select-all focus:border-accent"
+              />
+              <button
+                type="button"
+                onClick={handleBrowseFolder}
+                className="h-11 px-4 rounded-[12px] border border-[#2A2E3B] bg-[#1B1E27] text-foreground text-[13px] font-medium hover:bg-[#222632] active:scale-98 transition-all shrink-0 cursor-pointer"
+              >
+                Browse
+              </button>
             </div>
           </div>
 
-          {/* Right Column: Age-restricted + About */}
-          <div className="flex flex-col gap-5">
-            {/* Age-restricted and private videos Card */}
-            <div className="rounded-[20px] p-5 border border-[#232733] bg-[#14161D] box-border shadow-sm">
-              <h3 className="text-[18px] font-semibold text-foreground tracking-tight">
-                Age-restricted and private videos
-              </h3>
-              <p className="text-[13px] text-foreground-muted mt-0.5 mb-4 leading-snug">
-                Sign in through your browser or a cookies file to reach age-restricted, private or
-                members-only videos.
-              </p>
-
-              {/* Browser for cookies */}
-              <div className="relative mb-4">
-                <div className="text-[12px] font-medium text-foreground-muted mb-1.5">
-                  Browser for cookies
-                </div>
-                <div
-                  onClick={() => setBrowserDropdownOpen(!browserDropdownOpen)}
-                  className="h-11 rounded-[12px] border border-[#2A2E3B] bg-[#0F1116] px-3.5 flex items-center justify-between text-[13px] font-medium text-foreground cursor-pointer hover:border-[#383D4E] transition-colors"
+          {/* Stepper + Video Format + Trim Mode Row */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <div className="text-[12px] font-medium text-foreground-muted mb-1.5">
+                Concurrent download fragments
+              </div>
+              <div className="h-11 rounded-[12px] border border-[#2A2E3B] bg-[#0F1116] flex items-center justify-between px-3">
+                <button
+                  type="button"
+                  onClick={() => handleStepFragments(-1)}
+                  className="w-7 h-7 flex items-center justify-center text-foreground hover:text-accent font-bold text-base cursor-pointer select-none active:scale-90 transition-transform"
                 >
-                  <span>{cookieBrowser}</span>
-                  <ChevronDownIcon size={16} className="text-foreground-muted" />
-                </div>
-                {browserDropdownOpen && (
-                  <div className="absolute top-[72px] left-0 w-full rounded-[12px] border border-[#2A2E3B] bg-[#14161D] py-1 z-30 shadow-xl max-h-56 overflow-y-auto">
-                    {[
-                      'None',
-                      'Chrome',
-                      'Edge',
-                      'Firefox',
-                      'Brave',
-                      'Opera',
-                      'Vivaldi',
-                      'Chromium'
-                    ].map((b) => (
-                      <div
-                        key={b}
-                        onClick={() => handleSelectBrowser(b)}
-                        className={`px-3.5 py-2 text-[13px] font-medium cursor-pointer hover:bg-[#1F232D] ${
-                          cookieBrowser === b ? 'text-accent font-semibold' : 'text-foreground'
-                        }`}
-                      >
-                        {b}
-                      </div>
-                    ))}
-                  </div>
-                )}
-                {cookieStatus && (
-                  <div className="text-[11.5px] text-foreground-muted mt-1 leading-snug">
-                    {cookieStatus}
-                  </div>
-                )}
+                  −
+                </button>
+                <span className="text-[13px] font-semibold text-foreground tabular-nums">
+                  {fragments}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleStepFragments(1)}
+                  className="w-7 h-7 flex items-center justify-center text-foreground hover:text-accent font-bold text-base cursor-pointer select-none active:scale-90 transition-transform"
+                >
+                  +
+                </button>
               </div>
-
-              {/* Or use a cookies.txt file */}
-              <div>
-                <div className="text-[12px] font-medium text-foreground-muted mb-1.5">
-                  Or use a cookies.txt file
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    readOnly
-                    placeholder="Select cookies.txt (optional)..."
-                    value={cookieFile}
-                    className="flex-1 h-11 px-3.5 rounded-[12px] border border-[#2A2E3B] bg-[#0F1116] text-[13px] text-foreground placeholder:text-foreground-muted truncate outline-none select-all focus:border-accent"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleBrowseCookieFile}
-                    className="h-11 px-4 rounded-[12px] border border-[#2A2E3B] bg-[#1B1E27] text-foreground text-[13px] font-medium hover:bg-[#222632] active:scale-98 transition-all shrink-0 cursor-pointer"
-                  >
-                    Browse
-                  </button>
-                  {cookieFile && (
-                    <button
-                      type="button"
-                      onClick={handleClearCookieFile}
-                      className="h-11 px-3 rounded-[12px] text-foreground-muted text-[13px] font-medium hover:text-foreground active:scale-98 transition-all shrink-0 cursor-pointer"
-                    >
-                      Clear
-                    </button>
-                  )}
-                </div>
+              <div className="text-[11.5px] text-foreground-muted mt-1">
+                More fragments download faster.
               </div>
-
-              {/* DEVIATION 2 Note */}
-              <p className="text-[11.5px] text-foreground-muted mt-3 leading-snug">
-                Used for YouTube, Instagram and Facebook. A secondary account is safer: automated
-                access can get an account rate-limited.
-              </p>
             </div>
 
-            {/* About Card */}
-            <div className="rounded-[20px] p-5 border border-[#232733] bg-[#14161D] box-border shadow-sm">
-              <h3 className="text-[18px] font-semibold text-foreground tracking-tight">About</h3>
-              <p className="text-[13px] text-foreground-muted mt-0.5 mb-4">
-                Version information for support.
-              </p>
-
-              {/* Version rows */}
-              <div className="space-y-0 text-[13px]">
-                <div className="py-2.5 border-b border-divider flex items-center justify-between gap-3">
-                  <span className="text-foreground-muted font-medium">YouCut</span>
-                  <span className="font-semibold text-foreground">
-                    v{updatesState?.tools?.youcut?.version || '2.0.0'}
-                  </span>
-                </div>
-                <div className="py-2.5 border-b border-divider flex items-center justify-between gap-3">
-                  <span className="text-foreground-muted font-medium">yt-dlp</span>
-                  <span className="font-semibold text-foreground font-mono">
-                    {updatesState?.tools?.ytdlp?.version ? `v${updatesState.tools.ytdlp.version.replace(/^v/, '')}` : 'Checking...'}
-                  </span>
-                </div>
-                <div className="py-2.5 border-b border-divider flex items-center justify-between gap-3">
-                  <span className="text-foreground-muted font-medium">FFmpeg</span>
-                  <span
-                    className="font-mono text-[12px] text-foreground select-all truncate max-w-[260px]"
-                    title={updatesState?.tools?.ffmpeg?.version || ''}
-                  >
-                    {updatesState?.tools?.ffmpeg?.version || 'Checking...'}
-                  </span>
-                </div>
-                <div className="py-2.5 border-b border-divider flex items-center justify-between gap-3">
-                  <span className="text-foreground-muted font-medium">JS Runtime</span>
-                  <span className={`font-semibold ${jsRuntimeLabel.startsWith('None') ? 'text-status-danger' : 'text-foreground'}`}>
-                    {jsRuntimeLabel}
-                  </span>
-                </div>
+            <div className="relative">
+              <div className="text-[12px] font-medium text-foreground-muted mb-1.5">
+                Default video format
               </div>
-
-              {/* Copy Diagnostics Button */}
-              <button
-                type="button"
-                onClick={handleCopyDiagnostics}
-                className="h-11 px-4 rounded-[12px] border border-[#2A2E3B] bg-[#1B1E27] text-foreground text-[13px] font-medium flex items-center gap-2 hover:bg-[#222632] active:scale-98 transition-all cursor-pointer mt-4"
+              <div
+                onClick={() => setFormatDropdownOpen(!formatDropdownOpen)}
+                className="h-11 rounded-[12px] border border-[#2A2E3B] bg-[#0F1116] px-3.5 flex items-center justify-between text-[13px] font-medium text-foreground cursor-pointer hover:border-[#383D4E] transition-colors"
               >
-                <CopyIcon size={15} />
-                <span>Copy diagnostics</span>
-              </button>
-
-              {/* DEVIATION 3 Links */}
-              <div className="flex items-center gap-3 mt-3 text-[12px] text-foreground-muted">
-                <a
-                  href="#"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    showToast('Opening third-party licenses...', 'info');
-                  }}
-                  className="hover:text-foreground transition-colors cursor-pointer"
-                >
-                  Licenses
-                </a>
-                <span>·</span>
-                <a
-                  href="https://github.com/Ady1107/YouCut-2.0"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="hover:text-foreground transition-colors cursor-pointer"
-                >
-                  GitHub
-                </a>
-                <span>·</span>
-                <a
-                  href="https://github.com/Ady1107/YouCut-2.0/issues"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="hover:text-foreground transition-colors cursor-pointer"
-                >
-                  Report an issue
-                </a>
+                <span>{defaultFormat}</span>
+                <ChevronDownIcon size={16} className="text-foreground-muted" />
               </div>
+              {formatDropdownOpen && (
+                <div className="absolute top-[72px] left-0 w-full rounded-[12px] border border-[#2A2E3B] bg-[#14161D] py-1 z-30 shadow-xl">
+                  {['MP4', 'MOV'].map((fmt) => (
+                    <div
+                      key={fmt}
+                      onClick={() => {
+                        setDefaultFormat(fmt);
+                        setFormatDropdownOpen(false);
+                        window.api?.patchSettings?.({ downloads: { defaultVideoFormat: fmt.toLowerCase() } });
+                      }}
+                      className={`px-3.5 py-2 text-[13px] font-medium cursor-pointer hover:bg-[#1F232D] ${
+                        defaultFormat === fmt ? 'text-accent font-semibold' : 'text-foreground'
+                      }`}
+                    >
+                      {fmt}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="relative">
+              <div className="text-[12px] font-medium text-foreground-muted mb-1.5">
+                Default trim mode
+              </div>
+              <div
+                onClick={() => setTrimDropdownOpen(!trimDropdownOpen)}
+                className="h-11 rounded-[12px] border border-[#2A2E3B] bg-[#0F1116] px-3.5 flex items-center justify-between text-[13px] font-medium text-foreground cursor-pointer hover:border-[#383D4E] transition-colors"
+              >
+                <span>{trimMode}</span>
+                <ChevronDownIcon size={16} className="text-foreground-muted" />
+              </div>
+              {trimDropdownOpen && (
+                <div className="absolute top-[72px] left-0 w-full rounded-[12px] border border-[#2A2E3B] bg-[#14161D] py-1 z-30 shadow-xl">
+                  {[
+                    { label: 'Auto (recommended)', value: 'auto' },
+                    { label: 'Fast (keyframes)', value: 'fast' },
+                    { label: 'Exact (slower)', value: 'exact' }
+                  ].map((opt) => (
+                    <div
+                      key={opt.value}
+                      onClick={() => {
+                        setTrimMode(opt.label);
+                        setTrimDropdownOpen(false);
+                        window.api?.patchSettings?.({ downloads: { trimMode: opt.value } });
+                      }}
+                      className={`px-3.5 py-2 text-[13px] font-medium cursor-pointer hover:bg-[#1F232D] ${
+                        trimMode === opt.label ? 'text-accent font-semibold' : 'text-foreground'
+                      }`}
+                    >
+                      {opt.label}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>

@@ -259,19 +259,19 @@ export const Home: React.FC = () => {
                   <div className="w-10 h-10 rounded-[12px] bg-[var(--accent-instagram-tint)] border border-[var(--accent-instagram)]/30 flex items-center justify-center text-[var(--accent-instagram-tint-text)]">
                     <InstagramIcon size={22} />
                   </div>
-                  <span className="text-[11px] font-semibold text-foreground-muted bg-surface px-2 py-0.5 rounded-full">
-                    Coming Next
+                  <span className="text-[11px] font-semibold text-status-success bg-status-successTint px-2 py-0.5 rounded-full">
+                    Available
                   </span>
                 </div>
                 <div className="font-display text-lg font-semibold text-foreground group-hover:text-[var(--accent-instagram-tint-text)] transition-colors">
                   Instagram
                 </div>
                 <p className="text-xs text-foreground-muted mt-1 leading-relaxed">
-                  Reels and posts clipper. Vertical framing preview and high-definition video downloads.
+                  Instagram Reels and public video posts with quality selector and audio extraction (MP3/M4A/WAV).
                 </p>
               </div>
               <div className="mt-4 pt-3 border-t border-divider flex items-center justify-between text-xs font-semibold text-foreground-subtle group-hover:text-foreground">
-                <span>View Status</span>
+                <span>Open Downloader</span>
                 <span>→</span>
               </div>
             </div>

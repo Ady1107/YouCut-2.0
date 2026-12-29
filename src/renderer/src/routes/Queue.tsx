@@ -6,6 +6,8 @@ import { Button } from '../components/Button';
 import { QueueIcon, ScissorsIcon, TrashIcon, PauseIcon, PlayIcon } from '../components/Icons';
 import { Sparkline } from '../components/queue/Sparkline';
 import { FilterTabs, QueueFilterTab } from '../components/queue/FilterTabs';
+import { PlatformFilterTabs } from '../components/PlatformFilterTabs';
+import { normalizePlatform, PlatformFilter } from '../utils/platform';
 import { ActiveItemCard } from '../components/queue/ActiveItemCard';
 import { WaitingCard } from '../components/queue/WaitingCard';
 import { DoneCard } from '../components/queue/DoneCard';
@@ -121,6 +123,24 @@ export const QueueRoute: React.FC = () => {
     } catch {}
   };
 
+  // Platform filter state persisted in localStorage
+  const [platformFilter, setPlatformFilter] = useState<PlatformFilter>(() => {
+    try {
+      const saved = localStorage.getItem('youcut_queue_platform_filter');
+      if (saved && ['all', 'youtube', 'instagram', 'facebook'].includes(saved)) {
+        return saved as PlatformFilter;
+      }
+    } catch {}
+    return 'all';
+  });
+
+  const handleSelectPlatformFilter = (platform: PlatformFilter) => {
+    setPlatformFilter(platform);
+    try {
+      localStorage.setItem('youcut_queue_platform_filter', platform);
+    } catch {}
+  };
+
   const handleShowInFolder = async (filePath?: string) => {
     if (!filePath) return;
     try {
@@ -197,35 +217,71 @@ export const QueueRoute: React.FC = () => {
     return cards;
   }, [groups, items, order]);
 
-  // Apply tab filter
+  // Live counts per platform (leaf items)
+  const platformCounts = useMemo(() => {
+    const counts: Record<PlatformFilter, number> = {
+      all: items.length,
+      youtube: 0,
+      instagram: 0,
+      facebook: 0
+    };
+    for (const item of items) {
+      counts[normalizePlatform(item.platform)]++;
+    }
+    return counts;
+  }, [items]);
+
+  // Status counts scoped to selected platform filter
+  const statusCounts = useMemo(() => {
+    const scoped =
+      platformFilter === 'all'
+        ? items
+        : items.filter((i) => normalizePlatform(i.platform) === platformFilter);
+    return {
+      all: scoped.length,
+      downloading: scoped.filter((i) => i.status === 'downloading' || i.status === 'paused').length,
+      waiting: scoped.filter((i) => i.status === 'waiting').length,
+      done: scoped.filter((i) => i.status === 'done' || i.status === 'warning').length,
+      failed: scoped.filter((i) => i.status === 'failed').length
+    };
+  }, [items, platformFilter]);
+
+  // Apply status + platform filters
   const filteredCards = useMemo(() => {
-    if (activeFilter === 'all') return allCards;
+    const matchesPlatform = (platform?: string) =>
+      platformFilter === 'all' || normalizePlatform(platform) === platformFilter;
 
     return allCards.filter((card) => {
       if (card.type === 'item') {
+        if (!matchesPlatform(card.item.platform)) return false;
+        if (activeFilter === 'all') return true;
         if (activeFilter === 'downloading') return card.item.status === 'downloading' || card.item.status === 'paused';
         if (activeFilter === 'waiting') return card.item.status === 'waiting';
-        if (activeFilter === 'done') return card.item.status === 'done';
+        if (activeFilter === 'done') return card.item.status === 'done' || card.item.status === 'warning';
         if (activeFilter === 'failed') return card.item.status === 'failed';
         return true;
       } else {
-        // Group matches if any child matches status
+        const matchingChildren = card.children.filter((c) => matchesPlatform(c.platform));
+        if (matchingChildren.length === 0) return false;
+        if (activeFilter === 'all') return true;
         if (activeFilter === 'downloading') {
-          return card.children.some((c) => c.status === 'downloading' || c.status === 'paused');
+          return matchingChildren.some((c) => c.status === 'downloading' || c.status === 'paused');
         }
         if (activeFilter === 'waiting') {
-          return card.children.some((c) => c.status === 'waiting');
+          return matchingChildren.some((c) => c.status === 'waiting');
         }
         if (activeFilter === 'done') {
-          return card.children.every((c) => c.status === 'done');
+          return matchingChildren.every((c) => c.status === 'done' || c.status === 'warning');
         }
         if (activeFilter === 'failed') {
-          return card.children.some((c) => c.status === 'failed');
+          return matchingChildren.some((c) => c.status === 'failed');
         }
         return true;
       }
     });
-  }, [allCards, activeFilter]);
+  }, [allCards, activeFilter, platformFilter]);
+
+  const hasActiveFilters = activeFilter !== 'all' || platformFilter !== 'all';
 
   const totalCardCount = allCards.length;
   const isAnyPaused = items.some((i) => i.status === 'paused');
@@ -366,18 +422,22 @@ export const QueueRoute: React.FC = () => {
         </div>
       </Card>
 
-      {/* Filter Tabs */}
-      <FilterTabs
-        activeTab={activeFilter}
-        counts={{
-          all: items.length,
-          downloading: activeCount,
-          waiting: waitingCount,
-          done: doneCount,
-          failed: failedCount
-        }}
-        onSelect={handleSelectFilter}
-      />
+      {/* Status & Platform Filter Tabs */}
+      <div className="flex flex-none flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 min-w-0">
+        <FilterTabs
+          activeTab={activeFilter}
+          counts={statusCounts}
+          onSelect={handleSelectFilter}
+        />
+
+        <PlatformFilterTabs
+          activePlatform={platformFilter}
+          counts={platformCounts}
+          onSelect={handleSelectPlatformFilter}
+          layoutId="queue-platform-pill"
+          ariaLabel="Filter queue by platform"
+        />
+      </div>
 
       {/* Queue Body List */}
       {filteredCards.length === 0 ? (
@@ -387,21 +447,37 @@ export const QueueRoute: React.FC = () => {
           </div>
           <div className="flex flex-col gap-1">
             <h3 className="font-display font-semibold text-lg text-foreground">
-              Nothing in the queue
+              {items.length > 0 && hasActiveFilters ? 'No matching downloads' : 'Nothing in the queue'}
             </h3>
             <p className="text-foreground-muted text-xs max-w-md leading-relaxed">
-              When you clip videos or download YouTube playlists, they will appear here and process sequentially with high-speed fragments.
+              {items.length > 0 && hasActiveFilters
+                ? 'Try switching the status or platform filter back to All to view your queued items.'
+                : 'When you clip videos, download Instagram Reels, or queue YouTube playlists, they will appear here.'}
             </p>
           </div>
-          <Button
-            variant="primary"
-            size="md"
-            onClick={() => navigate('youtube')}
-            className="flex items-center gap-2 mt-2 shadow-md hover:scale-[1.02] transition-transform"
-          >
-            <ScissorsIcon size={16} />
-            <span>Go to Download</span>
-          </Button>
+          {items.length > 0 && hasActiveFilters ? (
+            <Button
+              variant="secondary"
+              size="md"
+              onClick={() => {
+                handleSelectFilter('all');
+                handleSelectPlatformFilter('all');
+              }}
+              className="mt-2"
+            >
+              Clear filters
+            </Button>
+          ) : (
+            <Button
+              variant="primary"
+              size="md"
+              onClick={() => navigate('youtube')}
+              className="flex items-center gap-2 mt-2 shadow-md hover:scale-[1.02] transition-transform"
+            >
+              <ScissorsIcon size={16} />
+              <span>Go to Download</span>
+            </Button>
+          )}
         </Card>
       ) : (
         <DndContext

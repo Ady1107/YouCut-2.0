@@ -1,6 +1,7 @@
 import React from 'react';
 import { QueueItem } from '../../../../shared/types';
 import { secondsToMs } from '../../utils/time';
+import { getPlatformStyle } from '../../utils/platform';
 
 export interface WaitingCardProps {
   item: QueueItem;
@@ -26,10 +27,12 @@ export const WaitingCard: React.FC<WaitingCardProps> = ({
   const clipLabel = item.clip
     ? `Clip ${secondsToMs(item.clip.startSec)} - ${secondsToMs(item.clip.endSec)}`
     : 'Full video';
+  const pStyle = getPlatformStyle(item.platform);
+  const PIcon = pStyle.icon;
 
   return (
     <div
-      className={`p-3.5 sm:p-4 rounded-[18px] bg-card border border-border shadow-sm hover:border-border-strong transition-all flex flex-wrap sm:flex-nowrap items-center gap-3 min-w-0 ${className}`}
+      className={`p-3.5 sm:p-4 rounded-[18px] bg-card border border-border shadow-sm ${pStyle.hoverBorder} transition-all flex flex-wrap sm:flex-nowrap items-center gap-3 min-w-0 ${className}`}
     >
       {/* Drag handle */}
       <button
@@ -79,8 +82,9 @@ export const WaitingCard: React.FC<WaitingCardProps> = ({
         </h3>
 
         <div className="flex items-center flex-wrap gap-2 text-xs">
-          <span className="px-2 py-0.5 rounded-full bg-accent-tint text-accent-tintText font-semibold text-[11px] capitalize">
-            {item.platform}
+          <span className={`px-2 py-0.5 rounded-full ${pStyle.bg} ${pStyle.text} font-semibold text-[11px] inline-flex items-center gap-1 whitespace-nowrap`}>
+            <PIcon size={11} />
+            <span>{pStyle.label}</span>
           </span>
           <span className="px-2 py-0.5 rounded-[6px] bg-surface text-foreground-subtle font-mono text-[11px] border border-border-subtle">
             {item.format.toUpperCase()} · {item.quality}

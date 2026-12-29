@@ -35,7 +35,7 @@ export function classifyErrorFromStderr(rawStderr: string, attempts = 1): Classi
     return {
       type: '403',
       message: 'Access forbidden by platform (HTTP 403)',
-      suggestedAction: 'Retrying with fallback client or sign in with cookies if persistent',
+      suggestedAction: 'Retrying with fallback client or try again later',
       isRateLimit: false,
       stderrTail
     };
@@ -46,7 +46,23 @@ export function classifyErrorFromStderr(rawStderr: string, attempts = 1): Classi
     return {
       type: 'private',
       message: 'Private video · Sign-in required',
-      suggestedAction: 'Provide browser cookies in Settings to access private content',
+      suggestedAction: 'Only public videos are supported',
+      isRateLimit: false,
+      stderrTail
+    };
+  }
+
+  // 3b. Instagram login / empty media response
+  if (
+    text.includes('login required') ||
+    text.includes('empty media response') ||
+    text.includes('requested content is not available, rate-limit') ||
+    (text.includes('instagram') && text.includes('sign in'))
+  ) {
+    return {
+      type: 'login',
+      message: 'Login required by Instagram · Only public Reels supported',
+      suggestedAction: 'This Reel requires sign-in on Instagram or is temporarily rate-limited',
       isRateLimit: false,
       stderrTail
     };
@@ -57,7 +73,7 @@ export function classifyErrorFromStderr(rawStderr: string, attempts = 1): Classi
     return {
       type: 'age',
       message: 'Age-restricted video · Requires sign-in',
-      suggestedAction: 'Provide browser cookies in Settings to verify age',
+      suggestedAction: 'Only public videos without sign-in restrictions are supported',
       isRateLimit: false,
       stderrTail
     };

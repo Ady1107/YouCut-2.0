@@ -3,7 +3,6 @@ import { useNavigation } from '../context/NavigationContext';
 import { useQueue } from '../context/QueueContext';
 import { RouteId } from '../types/routes';
 import {
-  ScissorsIcon,
   HomeIcon,
   YouTubeIcon,
   InstagramIcon,
@@ -12,6 +11,7 @@ import {
   HistoryIcon,
   SettingsIcon
 } from './Icons';
+import youcutLogo from '../assets/youcut-icon.png';
 import { StatusPill } from './Badge';
 
 export const Sidebar: React.FC = () => {
@@ -21,7 +21,13 @@ export const Sidebar: React.FC = () => {
 
   useEffect(() => {
     const sync = (st: any) => {
-      setHasAppUpdate(st?.tools?.youcut?.status === 'available');
+      const ytStatus = st?.tools?.youcut?.status;
+      setHasAppUpdate(
+        ytStatus === 'available' ||
+          ytStatus === 'downloading' ||
+          ytStatus === 'waitingForIdle' ||
+          ytStatus === 'installing'
+      );
     };
     window.api?.getUpdatesState?.().then(sync).catch(() => {});
     const unsub = window.api?.onUpdatesState?.(sync);
@@ -83,8 +89,9 @@ export const Sidebar: React.FC = () => {
         )}
         {item.dot && (
           <span
-            className="w-2 h-2 rounded-full bg-accent flex-none"
-            title="Update available"
+            data-testid="sidebar-update-dot"
+            className="w-2.5 h-2.5 rounded-full bg-status-danger ring-2 ring-sidebar flex-none"
+            title="Update available — open Settings to install"
             aria-label="Update available"
           />
         )}
@@ -99,9 +106,12 @@ export const Sidebar: React.FC = () => {
         className="flex items-center gap-3 px-2 mb-2 cursor-pointer active:scale-95 transition-transform"
         onClick={() => navigate('home')}
       >
-        <div className="w-9 h-9 rounded-[10px] bg-accent flex items-center justify-center shadow-md">
-          <ScissorsIcon size={20} className="stroke-[#1A0805]" strokeWidth={2.4} />
-        </div>
+        <img
+          src={youcutLogo}
+          alt="YouCut"
+          className="w-9 h-9 object-contain select-none flex-none"
+          draggable={false}
+        />
         <div className="font-display font-bold text-xl tracking-tight text-foreground">
           YouCut
         </div>

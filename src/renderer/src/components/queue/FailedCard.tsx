@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { QueueItem } from '../../../../shared/types';
 import { RefreshCwIcon, CopyIcon } from '../Icons';
+import { getPlatformStyle } from '../../utils/platform';
 
 export interface FailedCardProps {
   item: QueueItem;
@@ -19,6 +20,8 @@ export const FailedCard: React.FC<FailedCardProps> = ({
   const [copied, setCopied] = useState(false);
 
   const hasStderr = Boolean(item.stderrTail && item.stderrTail.length > 0);
+  const pStyle = getPlatformStyle(item.platform);
+  const PIcon = pStyle.icon;
 
   const handleCopyDetails = () => {
     const text = hasStderr ? item.stderrTail!.join('\n') : (item.error || 'Download failed');
@@ -33,7 +36,7 @@ export const FailedCard: React.FC<FailedCardProps> = ({
 
   return (
     <div
-      className={`p-3.5 sm:p-4 rounded-[18px] bg-card border border-border-strong shadow-sm hover:border-border-muted transition-all flex flex-col gap-2.5 ${className}`}
+      className={`p-3.5 sm:p-4 rounded-[18px] bg-card border border-border-strong shadow-sm ${pStyle.hoverBorder} transition-all flex flex-col gap-2.5 ${className}`}
     >
       <div className="flex flex-wrap sm:flex-nowrap items-center gap-3 min-w-0">
         {/* Red Alert Icon */}
@@ -67,8 +70,9 @@ export const FailedCard: React.FC<FailedCardProps> = ({
           </h3>
 
           <div className="flex items-center flex-wrap gap-2 text-xs">
-            <span className="px-2 py-0.5 rounded-full bg-accent-tint text-accent-tintText font-semibold text-[11px] capitalize">
-              {item.platform}
+            <span className={`px-2 py-0.5 rounded-full ${pStyle.bg} ${pStyle.text} font-semibold text-[11px] inline-flex items-center gap-1 whitespace-nowrap`}>
+              <PIcon size={11} />
+              <span>{pStyle.label}</span>
             </span>
             <span className="px-2 py-0.5 rounded-[6px] bg-surface text-foreground-subtle font-mono text-[11px] border border-border-subtle">
               {item.format.toUpperCase()} · {item.quality}

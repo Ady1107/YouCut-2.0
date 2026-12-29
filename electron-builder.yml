@@ -1,0 +1,60 @@
+appId: com.ady1107.youcut
+productName: YouCut
+copyright: Copyright © 2026 Ady1107
+
+directories:
+  buildResources: build
+  output: dist
+
+files:
+  - out/**/*
+  - package.json
+
+extraResources:
+  - from: resources/bin
+    to: bin
+    filter:
+      - yt-dlp.exe
+      - ffmpeg.exe
+      - ffprobe.exe
+      - deno.exe
+  - from: THIRD_PARTY_NOTICES.md
+    to: THIRD_PARTY_NOTICES.md
+  - from: resources/licenses
+    to: licenses
+  - from: build/icon.ico
+    to: icon.ico
+
+asar: true
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: build/icon.ico
+  artifactName: YouCut-Setup-${version}.${ext}
+  signAndEditExecutable: true
+  signExts:
+    - "!deno.exe"
+    - "!d3dcompiler_47.dll"
+    - "!ffmpeg.exe"
+    - "!ffprobe.exe"
+    - "!yt-dlp.exe"
+  signtoolOptions:
+    publisherName: Ady1107
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowElevation: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: YouCut
+  deleteAppDataOnUninstall: false
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
+
+afterPack: scripts/sign-binaries.mjs

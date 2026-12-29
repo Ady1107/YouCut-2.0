@@ -14,10 +14,6 @@ export interface AppSettings {
     defaultVideoFormat: string;
     trimMode: 'auto' | 'fast' | 'exact';
   };
-  cookies: {
-    browser: string;
-    file: string | null;
-  };
   updates: {
     app: {
       checkOnStartup: boolean;
@@ -51,10 +47,6 @@ export function getDefaultSettings(): AppSettings {
       concurrentFragments: 8,
       defaultVideoFormat: 'mp4',
       trimMode: 'auto'
-    },
-    cookies: {
-      browser: 'none',
-      file: null
     },
     updates: {
       app: {
@@ -134,7 +126,6 @@ class SettingsManager {
         ...parsed,
         appearance: { ...defaults.appearance, ...(parsed.appearance || {}) },
         downloads: { ...defaults.downloads, ...(parsed.downloads || {}) },
-        cookies: { ...defaults.cookies, ...(parsed.cookies || {}) },
         updates: {
           ...defaults.updates,
           ...(parsed.updates || {}),

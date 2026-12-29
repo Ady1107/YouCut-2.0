@@ -241,9 +241,15 @@ export const QueueRoute: React.FC = () => {
               Download Queue
             </h1>
             <span className="px-3 py-0.5 rounded-full bg-surface border border-border text-foreground-subtle text-xs font-semibold select-none">
-              {groups.length > 0
-                ? `${items.length} items (${items.filter((i) => !i.groupId).length} ${items.filter((i) => !i.groupId).length === 1 ? 'video' : 'videos'} + ${groups.length} ${groups.length === 1 ? 'playlist' : 'playlists'} of ${items.filter((i) => Boolean(i.groupId)).length})`
-                : `${items.length} ${items.length === 1 ? 'item' : 'items'}`}
+              {(() => {
+                const validGroupIds = new Set(groups.map((g) => g.id));
+                const standaloneCount = items.filter((i) => !i.groupId).length;
+                const groupedCount = items.filter((i) => i.groupId && validGroupIds.has(i.groupId)).length;
+                const total = standaloneCount + groupedCount;
+                return groups.length > 0
+                  ? `${total} items (${standaloneCount} ${standaloneCount === 1 ? 'video' : 'videos'} + ${groups.length} ${groups.length === 1 ? 'playlist' : 'playlists'} of ${groupedCount})`
+                  : `${total} ${total === 1 ? 'item' : 'items'}`;
+              })()}
             </span>
           </div>
           <p className="text-foreground-muted text-xs">

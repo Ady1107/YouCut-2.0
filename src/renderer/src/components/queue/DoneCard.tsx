@@ -2,6 +2,7 @@ import React from 'react';
 import { QueueItem } from '../../../../shared/types';
 import { CheckIcon, FolderIcon, PlayIcon } from '../Icons';
 import { secondsToMs } from '../../utils/time';
+import { formatBytes, formatRelativeDoneTime } from '../../../../shared/format';
 
 export interface DoneCardProps {
   item: QueueItem;
@@ -16,18 +17,16 @@ export const DoneCard: React.FC<DoneCardProps> = ({
   onPlay,
   className = ''
 }) => {
-  const sizeMb = item.sizeBytes ? `${(item.sizeBytes / (1024 * 1024)).toFixed(1)} MB` : '';
+  const isClip = Boolean(item.clip && (item.clip.endSec > item.clip.startSec || item.clip.startSec > 0));
+  const badgeDurationSec = isClip && item.clip
+    ? Math.max(0, item.clip.endSec - item.clip.startSec)
+    : item.durationSec;
+  const sizeText = item.sizeBytes ? formatBytes(item.sizeBytes) : '';
   const clipLabel = item.clip
-    ? `Clip ${secondsToMs(item.clip.startSec)} - ${secondsToMs(item.clip.endSec)}${sizeMb ? ` · ${sizeMb}` : ''}`
-    : `Full video${sizeMb ? ` · ${sizeMb}` : ''}`;
+    ? `Clip ${secondsToMs(item.clip.startSec)} - ${secondsToMs(item.clip.endSec)}${sizeText ? ` · ${sizeText}` : ''}`
+    : `Full video${sizeText ? ` · ${sizeText}` : ''}`;
 
-  const formatDoneTime = (ts?: number) => {
-    if (!ts) return 'Done';
-    const diffSec = Math.floor((Date.now() - ts) / 1000);
-    if (diffSec < 60) return 'Done · just now';
-    if (diffSec < 3600) return `Done · ${Math.floor(diffSec / 60)} min ago`;
-    return `Done · ${Math.floor(diffSec / 3600)}h ago`;
-  };
+  const formatDoneTime = (ts?: number) => formatRelativeDoneTime(ts);
 
   const isWarning = item.status === 'warning';
 
@@ -63,9 +62,9 @@ export const DoneCard: React.FC<DoneCardProps> = ({
         ) : (
           <div className="w-full h-full bg-gradient-to-br from-surface to-surface-active" />
         )}
-        {item.durationSec > 0 && (
+        {badgeDurationSec > 0 && (
           <span className="absolute bottom-0.5 right-0.5 px-1 py-0.2 rounded-[3px] bg-black/80 text-[9px] font-mono text-white select-none">
-            {secondsToMs(item.durationSec)}
+            {secondsToMs(badgeDurationSec)}
           </span>
         )}
       </div>

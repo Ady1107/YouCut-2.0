@@ -1,7 +1,7 @@
 import { app, BrowserWindow, shell, ipcMain, clipboard, session, dialog } from 'electron';
 import { join } from 'path';
 import fs from 'fs';
-import { exec, execFile } from 'child_process';
+import { exec, execFile, execFileSync } from 'child_process';
 import { getYouCutHome, getBinaryPath, getDefaultDownloadsDir } from './config/paths';
 import { settingsManager } from './config/settings';
 import { updatesManager, ToolId } from './config/updates';
@@ -233,7 +233,11 @@ ipcMain.handle('dialog:open-directory', async (_event, defaultPath?: string) => 
 });
 
 ipcMain.handle('downloads:get-default', (_event, platform: string) => {
-  return getDefaultDownloadsDir(platform || 'YouTube');
+  if (process.env.YOUCUT_DOWNLOADS_DIR) {
+    return getDefaultDownloadsDir(platform || 'YouTube');
+  }
+  const settings = settingsManager.getSettings();
+  return settings.downloads?.defaultFolder || getDefaultDownloadsDir(platform || 'YouTube');
 });
 
 // Settings IPC Handlers
@@ -317,9 +321,26 @@ ipcMain.handle('cookies:validate-file', (_event, filePath: string) => {
   }
 });
 
+function detectJsRuntime() {
+  const denoPath = getBinaryPath('deno');
+  if (fs.existsSync(denoPath)) {
+    try {
+      const out = execFileSync(denoPath, ['--version'], { encoding: 'utf-8', timeout: 4000 });
+      const firstLine = (out.split(/[\r\n]+/)[0] || '').trim();
+      const match = firstLine.match(/deno\s+([0-9.]+)/i);
+      const version = match ? match[1] : firstLine || 'unknown';
+      return { name: 'Deno', version, path: denoPath, label: `Deno ${version} (bundled)` };
+    } catch {
+      return { name: 'Deno', version: 'unknown', path: denoPath, label: 'Deno (bundled)' };
+    }
+  }
+  console.warn('[JS Runtime] WARNING: No JavaScript runtime (Deno) found at:', denoPath);
+  return { name: 'none', version: 'not found', path: 'not found', label: 'None (missing)' };
+}
+
 ipcMain.handle('diagnostics:get', () => {
   const settings = settingsManager.getSettings();
-  const denoPath = getBinaryPath('deno');
+  const jsRuntime = detectJsRuntime();
   const diagnostics = {
     app: 'YouCut v2.0',
     platform: process.platform,
@@ -328,10 +349,10 @@ ipcMain.handle('diagnostics:get', () => {
       ytdlp: '2026.10.26',
       ffmpeg: 'N-127579-g5cb9fcd211-20261016',
       ffprobe: '7.1',
-      deno: '2.9.8',
-      denoPath: fs.existsSync(denoPath) ? denoPath : 'not found'
+      deno: jsRuntime.version,
+      denoPath: jsRuntime.path
     },
-    jsRuntime: fs.existsSync(denoPath) ? 'Deno 2.9.8 (bundled)' : 'none',
+    jsRuntime: jsRuntime.label,
     settings: {
       appearance: settings.appearance,
       downloads: {

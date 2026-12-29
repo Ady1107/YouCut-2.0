@@ -19,6 +19,14 @@ import { classifyErrorFromStderr } from './errors';
 import { getPlaylistArchiveFilePath } from './playlist';
 import { resolveUniqueOutputPath } from './filename';
 import { splitStreamLines, parseFfmpegStatsLine } from './progressParser';
+import { formatSpeed, formatEta } from '../../shared/format';
+
+interface ItemSpeedState {
+  lastBytes: number;
+  lastTimeMs: number;
+  emaBps: number;
+  startedAtMs: number;
+}
 
 class QueueManager {
   private items: QueueItem[] = [];
@@ -30,10 +38,11 @@ class QueueManager {
   private concurrentFragments = 8;
   private notificationsEnabled = true;
 
-  // Rolling 3s speed measurement
-  private speedSamples: Array<{ time: number; bytes: number }> = [];
+  // Per-item smoothed speed tracker (single source of truth for card & overview strip)
+  private itemSpeedTrackers = new Map<string, ItemSpeedState>();
   private speedHistory: number[] = new Array(21).fill(0); // 21 samples, every 500ms
   private sparklineInterval: NodeJS.Timeout | null = null;
+  private wasActiveLastTick = false;
 
   // Throttled progress broadcasts (max 5 per second per item)
   private lastProgressEmit = new Map<string, number>();
@@ -45,26 +54,52 @@ class QueueManager {
   private cooldownAttempt = 0;
 
   constructor() {
-    this.initFromStorage();
-    this.startSparklineSampler();
-    this.triggerNext();
+    if (!process.env.VITEST) {
+      this.initFromStorage();
+      this.startSparklineSampler();
+      this.triggerNext();
+    }
   }
 
   private initFromStorage() {
     const loaded = queuePersistence.load();
-    this.items = loaded.items || [];
     this.groups = loaded.groups || [];
-    this.order = loaded.order || [];
+    const validGroupIds = new Set(this.groups.map((g) => g.id));
 
-    // Reset any dangling 'downloading' items to 'waiting' after app restart/crash
+    // Prune orphaned child items whose parent group no longer exists
+    const rawItems = loaded.items || [];
+    const prunedCount = rawItems.filter((i) => i.groupId && !validGroupIds.has(i.groupId)).length;
+    this.items = rawItems.filter((i) => !i.groupId || validGroupIds.has(i.groupId));
+    if (prunedCount > 0) {
+      console.log(`[Queue] Pruned ${prunedCount} orphaned child item(s) whose group was deleted.`);
+    }
+
+    // Keep each group's childIds in sync with existing items
+    const existingItemIds = new Set(this.items.map((i) => i.id));
+    for (const group of this.groups) {
+      group.childIds = (group.childIds || []).filter((cid) => existingItemIds.has(cid));
+    }
+
+    // Interrupted 'downloading' items return as 'paused' on startup so user can resume cleanly
     for (const item of this.items) {
       if (item.status === 'downloading') {
-        item.status = 'waiting';
-        item.phase = 'Waiting';
+        item.status = 'paused';
+        item.phase = 'Paused';
+        item.progress.speedBps = 0;
+        item.progress.speed = '—';
+        item.progress.etaSec = 0;
+        item.progress.eta = '—';
       }
     }
 
-    // Ensure all items are in order array
+    // Rebuild clean order array containing only valid group IDs and standalone item IDs
+    const validTopLevelIds = new Set([
+      ...this.groups.map((g) => g.id),
+      ...this.items.filter((i) => !i.groupId).map((i) => i.id)
+    ]);
+    this.order = (loaded.order || []).filter((id) => validTopLevelIds.has(id));
+
+    // Ensure all groups and standalone items are in order array
     for (const group of this.groups) {
       if (!this.order.includes(group.id)) {
         this.order.push(group.id);
@@ -75,6 +110,10 @@ class QueueManager {
         this.order.push(item.id);
       }
     }
+
+    if (prunedCount > 0) {
+      this.persistQueue();
+    }
   }
 
   private startSparklineSampler() {
@@ -82,10 +121,11 @@ class QueueManager {
       const currentSpeed = this.calculateOverallSpeedBps();
       this.speedHistory.shift();
       this.speedHistory.push(currentSpeed);
-      // If there are active downloads, broadcast update periodically
-      if (this.activeProcesses.size > 0 || this.cooldownUntil) {
+      const isActive = this.activeProcesses.size > 0;
+      if (isActive || this.wasActiveLastTick || this.cooldownUntil) {
         this.broadcastState();
       }
+      this.wasActiveLastTick = isActive;
     }, 500);
   }
 
@@ -122,11 +162,22 @@ class QueueManager {
         ? null
         : { startSec: (rawItem as any).startSec || 0, endSec: (rawItem as any).endSec || 0 };
 
-    // Range validation (A3 & Correction 3): out - in >= 1s, in >= 0
+    // Range validation (A3 & Correction 3): out - in >= 1s, in >= 0, out <= duration
+    const durationSec = Number(rawItem.durationSec || (rawItem as any).duration || 0);
     if (!isFull && clip) {
-      if (clip.endSec - clip.startSec < 1 || clip.startSec < 0) {
+      if (
+        !isFinite(clip.startSec) ||
+        !isFinite(clip.endSec) ||
+        clip.startSec < 0 ||
+        clip.endSec - clip.startSec < 1
+      ) {
         throw new Error(
           `Clip range invalid: duration must be at least 1 second (start: ${clip.startSec}s, end: ${clip.endSec}s)`
+        );
+      }
+      if (durationSec > 0 && clip.endSec > durationSec) {
+        throw new Error(
+          `Clip range invalid: end (${clip.endSec}s) exceeds video duration (${durationSec}s)`
         );
       }
     }
@@ -256,9 +307,29 @@ class QueueManager {
       this.activeProcesses.delete(id);
     }
 
+    this.itemSpeedTrackers.delete(id);
     if (item.status === 'downloading' || item.status === 'waiting') {
       item.status = 'paused';
       item.phase = 'Paused';
+      item.progress.speedBps = 0;
+      item.progress.speed = '—';
+      item.progress.etaSec = 0;
+      item.progress.eta = '—';
+    }
+  }
+
+  private resetClipProgressIfNeeded(item: QueueItem) {
+    const isClip = Boolean(item.clip && (item.clip.endSec > item.clip.startSec || item.clip.startSec > 0));
+    if (isClip) {
+      item.progress = {
+        percent: 0,
+        downloadedBytes: 0,
+        totalBytes: 0,
+        speedBps: 0,
+        speed: '—',
+        etaSec: 0,
+        eta: '—'
+      };
     }
   }
 
@@ -268,6 +339,7 @@ class QueueManager {
       for (const cid of group.childIds) {
         const child = this.items.find((i) => i.id === cid);
         if (child && (child.status === 'paused' || child.status === 'failed')) {
+          this.resetClipProgressIfNeeded(child);
           child.status = 'waiting';
           child.phase = 'Waiting';
           child.error = undefined;
@@ -276,6 +348,7 @@ class QueueManager {
     } else {
       const item = this.items.find((i) => i.id === id);
       if (item && (item.status === 'paused' || item.status === 'failed')) {
+        this.resetClipProgressIfNeeded(item);
         item.status = 'waiting';
         item.phase = 'Waiting';
         item.error = undefined;
@@ -290,13 +363,25 @@ class QueueManager {
   public cancelItem(id: string): void {
     const group = this.groups.find((g) => g.id === id);
     if (group) {
-      for (const cid of group.childIds) {
-        this.cancelSingleItem(cid);
+      const childIdSet = new Set(group.childIds);
+      for (const item of this.items) {
+        if (item.groupId === id || childIdSet.has(item.id)) {
+          this.cancelSingleItem(item.id);
+        }
       }
+      // Remove ALL children belonging to this group so no orphans remain in queue.json
+      this.items = this.items.filter((i) => i.groupId !== id && !childIdSet.has(i.id));
       this.groups = this.groups.filter((g) => g.id !== id);
       this.order = this.order.filter((o) => o !== id);
     } else {
+      const item = this.items.find((i) => i.id === id);
       this.cancelSingleItem(id);
+      if (item?.groupId) {
+        const parent = this.groups.find((g) => g.id === item.groupId);
+        if (parent) {
+          parent.childIds = parent.childIds.filter((cid) => cid !== id);
+        }
+      }
       this.items = this.items.filter((i) => i.id !== id);
       this.order = this.order.filter((o) => o !== id);
     }
@@ -352,6 +437,7 @@ class QueueManager {
       this.activeProcesses.delete(id);
     }
 
+    this.itemSpeedTrackers.delete(id);
     // Explicit cancel: delete partial .part files per Lesson 3
     this.cleanupPartFiles(item);
   }
@@ -360,10 +446,15 @@ class QueueManager {
     for (const [id, active] of this.activeProcesses.entries()) {
       if (active.watchdog) clearTimeout(active.watchdog);
       if (active.process.pid) killProcessTree(active.process.pid);
+      this.itemSpeedTrackers.delete(id);
       const item = this.items.find((i) => i.id === id);
       if (item) {
         item.status = 'paused';
         item.phase = 'Paused';
+        item.progress.speedBps = 0;
+        item.progress.speed = '—';
+        item.progress.etaSec = 0;
+        item.progress.eta = '—';
       }
     }
     this.activeProcesses.clear();
@@ -372,6 +463,10 @@ class QueueManager {
       if (item.status === 'waiting' || item.status === 'downloading') {
         item.status = 'paused';
         item.phase = 'Paused';
+        item.progress.speedBps = 0;
+        item.progress.speed = '—';
+        item.progress.etaSec = 0;
+        item.progress.eta = '—';
       }
     }
 
@@ -382,6 +477,7 @@ class QueueManager {
   public resumeAll(): void {
     for (const item of this.items) {
       if (item.status === 'paused') {
+        this.resetClipProgressIfNeeded(item);
         item.status = 'waiting';
         item.phase = 'Waiting';
       }
@@ -550,6 +646,12 @@ class QueueManager {
 
     const ytdlpPath = getBinaryPath('yt-dlp');
     const denoPath = getBinaryPath('deno');
+    const hasDeno = fs.existsSync(denoPath);
+    if (!hasDeno) {
+      console.warn(
+        `[JS Runtime] WARNING: Bundled Deno runtime not found at "${denoPath}". YouTube format extraction may fail or lose high-resolution formats.`
+      );
+    }
     const ext = item.format.toLowerCase();
     const isAudioOnly = item.mode === 'audio' || ['mp3', 'm4a', 'wav'].includes(ext);
 
@@ -560,35 +662,68 @@ class QueueManager {
       } catch {}
     }
 
-    // A1: Resolve unique final path BEFORE spawning
+    // A1: Resolve unique final path BEFORE spawning.
+    // On resume of a full video, reuse the previous target path if its final file doesn't exist yet
+    // so yt-dlp --continue picks up the exact same .part file instead of appending " (2)".
     const isClip = Boolean(item.clip && (item.clip.endSec > item.clip.startSec || item.clip.startSec > 0));
-    const unique = resolveUniqueOutputPath(
-      item.outputDir,
-      item.fileName || item.title,
-      ext,
-      item.clip
-    );
-    const outputFilePath = unique.finalPath;
+    let outputFilePath: string;
+    let outputTemplatePath: string;
+
+    if (!isClip && item.filePath && !fs.existsSync(item.filePath)) {
+      outputFilePath = item.filePath;
+      const parsedPath = path.parse(item.filePath);
+      outputTemplatePath = path.join(parsedPath.dir, parsedPath.name);
+    } else {
+      const unique = resolveUniqueOutputPath(
+        item.outputDir,
+        item.fileName || item.title,
+        ext,
+        item.clip
+      );
+      outputFilePath = unique.finalPath;
+      outputTemplatePath = unique.outputTemplatePath;
+    }
     item.filePath = outputFilePath;
+
+    // Reset per-item speed tracker fresh on each process start (no stale speeds carried over!)
+    this.itemSpeedTrackers.set(item.id, {
+      lastBytes: 0,
+      lastTimeMs: Date.now(),
+      emaBps: 0,
+      startedAtMs: Date.now()
+    });
+    if (isClip) {
+      item.progress.percent = 0;
+      item.progress.downloadedBytes = 0;
+      item.progress.totalBytes = 0;
+    }
+    item.progress.speedBps = 0;
+    item.progress.speed = '—';
+    item.progress.etaSec = 0;
+    item.progress.eta = '—';
 
     // Resolve FFmpeg directory
     const ffmpegPath = getBinaryPath('ffmpeg');
     const binDir = path.dirname(ffmpegPath);
 
-    // yt-dlp arguments per Part G (Deno runtime), Part D3 (gentle sleep for groups)
+    // yt-dlp arguments per Part G (Deno runtime), Part D3 (gentle sleep for groups), Part B1 (numeric JSON)
     const settings = settingsManager.getSettings();
     const args: string[] = [
       '--newline',
       '--no-playlist',
       '--no-mtime',
-      '--ffmpeg-location', binDir,
-      '--js-runtimes', `deno:${denoPath}`,
+      '--ffmpeg-location', binDir
+    ];
+    if (hasDeno) {
+      args.push('--js-runtimes', `deno:${denoPath}`);
+    }
+    args.push(
       '--user-agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
       '--concurrent-fragments', this.concurrentFragments.toString(),
       '--continue',
       '--progress-template',
-      'download:progress:{"percent":"%(progress._percent_str)s","downloaded":"%(progress.downloaded_bytes)s","total":"%(progress.total_bytes)s","speed":"%(progress._speed_str)s","eta":"%(progress._eta_str)s"}'
-    ];
+      'download:progress:{"downloaded":"%(progress.downloaded_bytes)s","total":"%(progress.total_bytes)s","totalEst":"%(progress.total_bytes_estimate)s","speed":"%(progress.speed)s","eta":"%(progress.eta)s","status":"%(progress.status)s"}'
+    );
 
     if (settings.cookies?.file && fs.existsSync(settings.cookies.file)) {
       args.push('--cookies', settings.cookies.file);
@@ -642,7 +777,7 @@ class QueueManager {
     }
 
     // Output template
-    args.push('-o', `${unique.outputTemplatePath}.%(ext)s`);
+    args.push('-o', `${outputTemplatePath}.%(ext)s`);
     args.push(item.url);
 
     console.log(`[Queue] Starting download for "${item.title}" -> ${outputFilePath}`);
@@ -693,6 +828,55 @@ class QueueManager {
     let lastFfmpegTimeMs = Date.now();
     const clipLengthSec = isClip && item.clip ? Math.max(1, item.clip.endSec - item.clip.startSec) : item.durationSec;
 
+    const updateSmoothedSpeed = (itemId: string, bytes: number, fallbackBps = 0): number => {
+      const now = Date.now();
+      let tracker = this.itemSpeedTrackers.get(itemId);
+      if (!tracker) {
+        tracker = { lastBytes: bytes, lastTimeMs: now, emaBps: fallbackBps, startedAtMs: now };
+        this.itemSpeedTrackers.set(itemId, tracker);
+        return Math.round(tracker.emaBps);
+      }
+
+      const dtSec = (now - tracker.lastTimeMs) / 1000;
+      if (dtSec >= 0.25 && bytes > tracker.lastBytes) {
+        const instantBps = (bytes - tracker.lastBytes) / dtSec;
+        tracker.emaBps = tracker.emaBps > 0 ? tracker.emaBps * 0.65 + instantBps * 0.35 : instantBps;
+        tracker.lastBytes = bytes;
+        tracker.lastTimeMs = now;
+      } else if (fallbackBps > 0 && tracker.emaBps <= 0) {
+        tracker.emaBps = fallbackBps;
+      } else if (fallbackBps > 0 && dtSec >= 0.25 && bytes === tracker.lastBytes) {
+        tracker.emaBps = tracker.emaBps * 0.65 + fallbackBps * 0.35;
+        tracker.lastTimeMs = now;
+      }
+
+      return Math.round(tracker.emaBps);
+    };
+
+    const handleFfmpegLine = (line: string) => {
+      if (!isClip || (!line.includes('time=') && !line.includes('size=') && !line.includes('Lsize='))) return;
+      const parsed = parseFfmpegStatsLine(line, clipLengthSec, lastFfmpegBytes, lastFfmpegTimeMs, Date.now());
+      if (!parsed) return;
+
+      if (process.env.YOUCUT_DEBUG_FFMPEG === '1') {
+        console.log(`[FFmpegStats] ${line}`);
+      }
+
+      lastFfmpegBytes = parsed.downloadedBytes;
+      lastFfmpegTimeMs = Date.now();
+      const smoothedBps = updateSmoothedSpeed(item.id, parsed.downloadedBytes, parsed.speedBps);
+
+      item.phase = parsed.phase || 'Encoding clip';
+      item.progress.percent = parsed.percent;
+      item.progress.downloadedBytes = parsed.downloadedBytes;
+      item.progress.totalBytes = parsed.totalBytes;
+      item.progress.speedBps = smoothedBps;
+      item.progress.speed = formatSpeed(smoothedBps);
+      item.progress.etaSec = parsed.etaSec;
+      item.progress.eta = parsed.eta;
+      this.throttleBroadcast(item.id);
+    };
+
     child.stdout?.on('data', (data) => {
       if (child.pid) this.resetWatchdog(item, child.pid);
       const text = data.toString('utf-8');
@@ -700,53 +884,53 @@ class QueueManager {
 
       const lines = splitStreamLines(text);
       for (const line of lines) {
-        if (line.startsWith('progress:{') || line.startsWith('download:{') || line.startsWith('{"percent"')) {
+        if (line.startsWith('progress:{') || line.startsWith('download:{')) {
           try {
             const jsonStr = line.startsWith('progress:')
               ? line.replace('progress:', '')
-              : line.startsWith('download:')
-                ? line.replace('download:', '')
-                : line;
+              : line.replace('download:', '');
             const parsed = JSON.parse(jsonStr);
 
-            const percentStr = (parsed.percent || '0%').replace('%', '').trim();
-            const pct = Math.min(100, Math.max(0, Math.round(parseFloat(percentStr) || 0)));
-            const downloaded = parseInt(parsed.downloaded, 10) || 0;
-            const total = parseInt(parsed.total, 10) || 0;
-            const speedStr = (parsed.speed || '—').trim();
-            const etaStr = (parsed.eta || '—').trim();
+            const downloaded = parseInt(parsed.downloaded, 10);
+            const totalRaw = parseInt(parsed.total, 10);
+            const totalEstRaw = parseInt(parsed.totalEst, 10);
+            const rawSpeed = parseFloat(parsed.speed);
+            const rawEta = parseFloat(parsed.eta);
+
+            const safeDownloaded = isFinite(downloaded) && downloaded >= 0 ? downloaded : 0;
+            const safeTotal =
+              isFinite(totalRaw) && totalRaw > 0
+                ? totalRaw
+                : isFinite(totalEstRaw) && totalEstRaw > 0
+                  ? totalEstRaw
+                  : 0;
+            const safeRawSpeed = isFinite(rawSpeed) && rawSpeed > 0 ? rawSpeed : 0;
+
+            const smoothedBps = updateSmoothedSpeed(item.id, safeDownloaded, safeRawSpeed);
+            const pct =
+              safeTotal > 0 ? Math.min(99, Math.max(0, Math.round((safeDownloaded / safeTotal) * 100))) : item.progress.percent;
+
+            // Compute ETA from the SAME smoothed speed so card and overview strip match
+            let etaSec = 0;
+            if (safeTotal > 0 && smoothedBps > 1000) {
+              etaSec = Math.round(Math.max(0, safeTotal - safeDownloaded) / smoothedBps);
+            } else if (isFinite(rawEta) && rawEta > 0) {
+              etaSec = Math.round(rawEta);
+            }
 
             item.phase = 'Downloading';
             item.progress.percent = pct;
-            item.progress.downloadedBytes = downloaded;
-            item.progress.totalBytes = total;
-            item.progress.speed = speedStr;
-            item.progress.eta = etaStr;
-
-            this.speedSamples.push({ time: Date.now(), bytes: downloaded });
-            const cutoff = Date.now() - 3000;
-            this.speedSamples = this.speedSamples.filter((s) => s.time >= cutoff);
+            item.progress.downloadedBytes = safeDownloaded;
+            item.progress.totalBytes = safeTotal;
+            item.progress.speedBps = smoothedBps;
+            item.progress.speed = formatSpeed(smoothedBps);
+            item.progress.etaSec = etaSec;
+            item.progress.eta = formatEta(etaSec);
 
             this.throttleBroadcast(item.id);
           } catch {}
-        } else if (isClip && (line.includes('time=') || line.includes('size='))) {
-          const parsed = parseFfmpegStatsLine(line, clipLengthSec, lastFfmpegBytes, lastFfmpegTimeMs);
-          if (parsed) {
-            lastFfmpegBytes = parsed.downloadedBytes;
-            lastFfmpegTimeMs = Date.now();
-            item.phase = 'Merging';
-            item.progress.percent = parsed.percent;
-            item.progress.downloadedBytes = parsed.downloadedBytes;
-            item.progress.totalBytes = parsed.totalBytes;
-            item.progress.speed = parsed.speed;
-            item.progress.eta = parsed.eta;
-
-            this.speedSamples.push({ time: Date.now(), bytes: parsed.downloadedBytes });
-            const cutoff = Date.now() - 3000;
-            this.speedSamples = this.speedSamples.filter((s) => s.time >= cutoff);
-
-            this.throttleBroadcast(item.id);
-          }
+        } else {
+          handleFfmpegLine(line);
         }
       }
     });
@@ -756,28 +940,10 @@ class QueueManager {
       const text = data.toString('utf-8');
       stderrBuffer += text;
 
-      // FFmpeg stats are emitted to stderr with \r
+      // FFmpeg stats are emitted to stderr separated by \r
       const lines = splitStreamLines(text);
       for (const line of lines) {
-        if (isClip && (line.includes('time=') || line.includes('size='))) {
-          const parsed = parseFfmpegStatsLine(line, clipLengthSec, lastFfmpegBytes, lastFfmpegTimeMs);
-          if (parsed) {
-            lastFfmpegBytes = parsed.downloadedBytes;
-            lastFfmpegTimeMs = Date.now();
-            item.phase = 'Merging';
-            item.progress.percent = parsed.percent;
-            item.progress.downloadedBytes = parsed.downloadedBytes;
-            item.progress.totalBytes = parsed.totalBytes;
-            item.progress.speed = parsed.speed;
-            item.progress.eta = parsed.eta;
-
-            this.speedSamples.push({ time: Date.now(), bytes: parsed.downloadedBytes });
-            const cutoff = Date.now() - 3000;
-            this.speedSamples = this.speedSamples.filter((s) => s.time >= cutoff);
-
-            this.throttleBroadcast(item.id);
-          }
-        }
+        handleFfmpegLine(line);
       }
     });
 
@@ -786,6 +952,7 @@ class QueueManager {
       if (active?.watchdog) clearTimeout(active.watchdog);
       if (child.pid) unregisterChildPid(child.pid);
       this.activeProcesses.delete(item.id);
+      this.itemSpeedTrackers.delete(item.id);
 
       console.log(`[Queue] Process exited code ${exitCode} for "${item.title}"`);
 
@@ -850,6 +1017,10 @@ class QueueManager {
     item.status = 'done';
     item.phase = 'Done';
     item.progress.percent = 100;
+    item.progress.speedBps = 0;
+    item.progress.speed = '—';
+    item.progress.etaSec = 0;
+    item.progress.eta = '—';
     item.finishedAt = Date.now();
     item.sizeBytes = validation.fileSizeBytes;
     item.durationSec = validation.durationSeconds || expectedDuration;
@@ -881,14 +1052,14 @@ class QueueManager {
     });
 
     // Broadcast history update to all renderer windows
-    const windows = BrowserWindow.getAllWindows();
+    const windows = BrowserWindow?.getAllWindows?.() || [];
     for (const win of windows) {
       if (!win.isDestroyed()) {
         win.webContents.send('history:updated');
       }
     }
 
-    if (this.notificationsEnabled && Notification.isSupported()) {
+    if (this.notificationsEnabled && Notification?.isSupported?.()) {
       new Notification({
         title: 'Download Completed',
         body: item.title
@@ -899,6 +1070,10 @@ class QueueManager {
   private handleProcessFailure(item: QueueItem, rawError: string) {
     const classified = classifyErrorFromStderr(rawError, item.attempts);
     item.stderrTail = classified.stderrTail;
+    item.progress.speedBps = 0;
+    item.progress.speed = '—';
+    item.progress.etaSec = 0;
+    item.progress.eta = '—';
 
     if (classified.isRateLimit) {
       item.status = 'failed';
@@ -929,54 +1104,13 @@ class QueueManager {
   }
 
   private calculateOverallSpeedBps(): number {
-    if (this.speedSamples.length < 2) {
-      let totalBps = 0;
-      for (const item of this.items) {
-        if (item.status === 'downloading' && item.progress.speed && item.progress.speed !== '—') {
-          totalBps += this.parseSpeedStrToBps(item.progress.speed);
-        }
+    let totalBps = 0;
+    for (const item of this.items) {
+      if (item.status === 'downloading' && item.progress.speedBps > 0) {
+        totalBps += item.progress.speedBps;
       }
-      return totalBps;
     }
-
-    const oldest = this.speedSamples[0];
-    const newest = this.speedSamples[this.speedSamples.length - 1];
-    const durationSec = Math.max(0.1, (newest.time - oldest.time) / 1000);
-    const byteDiff = Math.max(0, newest.bytes - oldest.bytes);
-    return Math.round(byteDiff / durationSec);
-  }
-
-  private parseSpeedStrToBps(str: string): number {
-    const s = str.trim().toUpperCase();
-    const num = parseFloat(s);
-    if (isNaN(num)) return 0;
-    if (s.includes('GIB/S') || s.includes('GB/S')) return num * 1024 * 1024 * 1024;
-    if (s.includes('MIB/S') || s.includes('MB/S')) return num * 1024 * 1024;
-    if (s.includes('KIB/S') || s.includes('KB/S')) return num * 1024;
-    return num;
-  }
-
-  private formatSpeed(bps: number): string {
-    if (!bps || bps <= 0) return '—';
-    if (bps >= 1024 * 1024 * 1024) {
-      return `${(bps / (1024 * 1024 * 1024)).toFixed(1)} GB/s`;
-    }
-    if (bps >= 1024 * 1024) {
-      return `${(bps / (1024 * 1024)).toFixed(1)} MB/s`;
-    }
-    return `${(bps / 1024).toFixed(0)} KB/s`;
-  }
-
-  private formatTime(seconds: number): string {
-    if (!seconds || seconds <= 0 || !isFinite(seconds)) return '00:00';
-    const s = Math.round(seconds);
-    const hrs = Math.floor(s / 3600);
-    const mins = Math.floor((s % 3600) / 60);
-    const secs = s % 60;
-    if (hrs > 0) {
-      return `${hrs}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
-    }
-    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+    return Math.round(totalBps);
   }
 
   public getQueueStatePayload(): QueueStatePayload {
@@ -986,26 +1120,62 @@ class QueueManager {
     const warningItems = this.items.filter((i) => i.status === 'warning');
     const failedItems = this.items.filter((i) => i.status === 'failed');
 
+    // Single source of truth: sum of active items' smoothed speedBps (decimal SI)
     const overallSpeedBps = activeItems.length > 0 ? this.calculateOverallSpeedBps() : 0;
 
-    // Remaining bytes across all active and waiting items
-    let remainingBytes = 0;
-    for (const item of [...activeItems, ...waitingItems]) {
-      const total = item.progress.totalBytes || item.sizeBytes || 40 * 1024 * 1024;
-      const downloaded = item.progress.downloadedBytes || 0;
-      remainingBytes += Math.max(0, total - downloaded);
+    // ETA computation: sum active items' own ETA (so clip ETA matches active card exactly),
+    // plus remaining bytes across waiting items with known sizes / overallSpeedBps.
+    let activeEtaSec = 0;
+    let hasUnknownActiveEta = false;
+    let anyActiveJustStarted = false;
+    const now = Date.now();
+
+    for (const item of activeItems) {
+      const tracker = this.itemSpeedTrackers.get(item.id);
+      if (!tracker || now - tracker.startedAtMs < 3000) {
+        anyActiveJustStarted = true;
+      }
+      if (item.progress.etaSec > 0) {
+        activeEtaSec += item.progress.etaSec;
+      } else {
+        hasUnknownActiveEta = true;
+      }
     }
 
-    const etaSec = overallSpeedBps > 50000 ? Math.round(remainingBytes / overallSpeedBps) : 0;
+    let waitingEtaSec = 0;
+    if (overallSpeedBps > 1000) {
+      let waitingRemainingBytes = 0;
+      for (const item of waitingItems) {
+        const total = item.progress.totalBytes || item.sizeBytes || 0;
+        if (total > 0) {
+          waitingRemainingBytes += Math.max(0, total - (item.progress.downloadedBytes || 0));
+        }
+      }
+      if (waitingRemainingBytes > 0) {
+        waitingEtaSec = Math.round(waitingRemainingBytes / overallSpeedBps);
+      }
+    }
+
+    const totalEtaSec = activeEtaSec + waitingEtaSec;
+    let overallEtaFormatted = '—';
+    if (activeItems.length > 0) {
+      if (totalEtaSec > 0) {
+        overallEtaFormatted = `≈ ${formatEta(totalEtaSec)}`;
+      } else if (hasUnknownActiveEta && anyActiveJustStarted) {
+        overallEtaFormatted = 'calculating...';
+      } else {
+        overallEtaFormatted = '—';
+      }
+    }
 
     return {
       items: this.items,
       groups: this.groups,
       order: this.order,
       overallSpeedBps,
-      overallSpeedFormatted: activeItems.length > 0 ? this.formatSpeed(overallSpeedBps) : '—',
-      overallEtaSec: etaSec,
-      overallEtaFormatted: activeItems.length > 0 && etaSec > 0 ? `≈ ${this.formatTime(etaSec)}` : 'calculating...',
+      overallSpeedFormatted: activeItems.length > 0 && overallSpeedBps > 0 ? formatSpeed(overallSpeedBps) : '—',
+      overallEtaSec: totalEtaSec,
+      overallEtaFormatted,
       waitingCount: waitingItems.length,
       activeCount: activeItems.length,
       doneCount: doneItems.length,
@@ -1019,7 +1189,7 @@ class QueueManager {
 
   private broadcastState() {
     const payload = this.getQueueStatePayload();
-    const windows = BrowserWindow.getAllWindows();
+    const windows = BrowserWindow?.getAllWindows?.() || [];
     for (const win of windows) {
       if (!win.isDestroyed()) {
         win.webContents.send('queue:update', payload);

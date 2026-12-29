@@ -674,9 +674,14 @@ export const YouTubeRoute: React.FC = () => {
     };
 
     if (window.api && window.api.addToQueue) {
-      await window.api.addToQueue(item);
-      // Immediately navigate to queue tab per user request (no toast popup)
-      navigate('queue');
+      try {
+        await window.api.addToQueue(item);
+        // Immediately navigate to queue tab per user request (no toast popup)
+        navigate('queue');
+      } catch (err: any) {
+        const msg = err?.message?.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '') || 'Could not add item to queue';
+        showToast(msg, 'error');
+      }
     } else {
       showToast('Queue API not available. Please restart the app.', 'error');
     }

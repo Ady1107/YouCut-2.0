@@ -19,6 +19,10 @@ export const WaitingCard: React.FC<WaitingCardProps> = ({
   dragHandleProps,
   className = ''
 }) => {
+  const isClip = Boolean(item.clip && (item.clip.endSec > item.clip.startSec || item.clip.startSec > 0));
+  const badgeDurationSec = isClip && item.clip
+    ? Math.max(0, item.clip.endSec - item.clip.startSec)
+    : item.durationSec;
   const clipLabel = item.clip
     ? `Clip ${secondsToMs(item.clip.startSec)} - ${secondsToMs(item.clip.endSec)}`
     : 'Full video';
@@ -58,9 +62,9 @@ export const WaitingCard: React.FC<WaitingCardProps> = ({
         ) : (
           <div className="w-full h-full bg-gradient-to-br from-surface to-surface-active" />
         )}
-        {item.durationSec > 0 && (
+        {badgeDurationSec > 0 && (
           <span className="absolute bottom-0.5 right-0.5 px-1 py-0.2 rounded-[3px] bg-black/80 text-[9px] font-mono text-white select-none">
-            {secondsToMs(item.durationSec)}
+            {secondsToMs(badgeDurationSec)}
           </span>
         )}
       </div>

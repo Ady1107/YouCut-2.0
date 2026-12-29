@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { QueueGroup, QueueItem } from '../../../../shared/types';
+import { formatBytes } from '../../../../shared/format';
 import { ProgressBar } from './ProgressBar';
 import {
   CheckIcon,
@@ -74,8 +75,15 @@ export const PlaylistGroupCard: React.FC<PlaylistGroupCardProps> = ({
     return 'Finished';
   }, [isGroupRunning, isGroupPaused, waitingItems.length, pausedItems.length, failedItems.length, doneItems.length, totalCount]);
 
-  // C1: Counters text: "1 done · 5 failed · 0 waiting · 0 active"
-  const countersText = `${doneItems.length} done · ${failedItems.length} failed · ${waitingItems.length + pausedItems.length} waiting · ${activeItem ? 1 : 0} active`;
+  // C1: Counters text (shows paused accurately instead of lumping into waiting!)
+  const countersParts = [
+    `${doneItems.length} done`,
+    `${failedItems.length} failed`
+  ];
+  if (pausedItems.length > 0) countersParts.push(`${pausedItems.length} paused`);
+  countersParts.push(`${waitingItems.length} waiting`);
+  countersParts.push(`${activeItem ? 1 : 0} active`);
+  const countersText = countersParts.join(' · ');
 
   // Group progress = (finished children + current child fraction) / total children
   const activeFraction = activeItem ? (activeItem.progress.percent || 0) / 100 : 0;
@@ -389,7 +397,7 @@ export const PlaylistGroupCard: React.FC<PlaylistGroupCardProps> = ({
             const isFailed = child.status === 'failed';
             const isSelected = selectedChildIds.has(child.id);
 
-            const sizeMb = child.sizeBytes ? `${(child.sizeBytes / (1024 * 1024)).toFixed(1)} MB` : '';
+            const sizeMb = child.sizeBytes ? formatBytes(child.sizeBytes) : '';
 
             return (
               <div

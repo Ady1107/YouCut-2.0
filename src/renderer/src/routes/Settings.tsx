@@ -203,6 +203,21 @@ export const SettingsRoute: React.FC = () => {
     }
   };
 
+  const [jsRuntimeLabel, setJsRuntimeLabel] = useState<string>('Checking...');
+
+  useEffect(() => {
+    if (window.api?.getDiagnostics) {
+      window.api.getDiagnostics().then((raw) => {
+        try {
+          const d = JSON.parse(raw);
+          if (d.jsRuntime) setJsRuntimeLabel(d.jsRuntime);
+        } catch {}
+      }).catch(() => setJsRuntimeLabel('Unknown'));
+    } else {
+      setJsRuntimeLabel('Deno (bundled)');
+    }
+  }, []);
+
   const handleCopyDiagnostics = async () => {
     let diagStr = '';
     if (window.api?.getDiagnostics) {
@@ -1067,7 +1082,9 @@ export const SettingsRoute: React.FC = () => {
                 </div>
                 <div className="py-2.5 border-b border-[#1E212B] flex items-center justify-between">
                   <span className="text-foreground-muted font-medium">JS Runtime</span>
-                  <span className="font-semibold text-foreground">Deno 2.9.8 (bundled)</span>
+                  <span className={`font-semibold ${jsRuntimeLabel.startsWith('None') ? 'text-status-danger' : 'text-foreground'}`}>
+                    {jsRuntimeLabel}
+                  </span>
                 </div>
               </div>
 

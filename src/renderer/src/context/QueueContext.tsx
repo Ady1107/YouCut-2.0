@@ -49,7 +49,7 @@ export const QueueProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   const [groups, setGroups] = useState<QueueGroup[]>([]);
   const [order, setOrder] = useState<string[]>([]);
   const [overallSpeedBps, setOverallSpeedBps] = useState<number>(0);
-  const [overallSpeedFormatted, setOverallSpeedFormatted] = useState<string>('0 MB/s');
+  const [overallSpeedFormatted, setOverallSpeedFormatted] = useState<string>('—');
   const [overallEtaSec, setOverallEtaSec] = useState<number>(0);
   const [overallEtaFormatted, setOverallEtaFormatted] = useState<string>('—');
   const [waitingCount, setWaitingCount] = useState<number>(0);

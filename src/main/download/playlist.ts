@@ -125,7 +125,7 @@ export async function fetchPlaylistInfo(url: string): Promise<PlaylistInfo> {
               index: idx + 1,
               title: rawTitle,
               durationSec: dur,
-              durationFormatted: formatDuration(dur),
+              durationFormatted: dur > 0 ? formatDuration(dur) : '—',
               thumbnailUrl: thumb,
               available: !isDeletedOrPrivate
             };
@@ -142,7 +142,7 @@ export async function fetchPlaylistInfo(url: string): Promise<PlaylistInfo> {
             channel: raw.uploader || raw.channel || 'Unknown Channel',
             count: entries.length,
             totalDurationSec: totalSec,
-            totalDurationFormatted: formatDuration(totalSec),
+            totalDurationFormatted: totalSec > 0 ? formatDuration(totalSec) : '',
             thumbnailUrl: playlistThumbnail,
             entries
           };

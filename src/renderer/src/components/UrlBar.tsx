@@ -73,7 +73,7 @@ export const UrlBar: React.FC<UrlBarProps> = ({
 
   return (
     <form onSubmit={handleSubmit} className="flex items-center gap-3 w-full">
-      <label className="flex-1 h-[52px] box-border flex items-center gap-3 px-4 rounded-[14px] bg-[#14161D] border border-border-strong focus-within:border-accent transition-colors">
+      <label className="flex-1 h-[52px] box-border flex items-center gap-3 px-4 rounded-[14px] bg-card border border-border-strong focus-within:border-accent transition-colors">
         <LinkIcon size={18} className="text-foreground-muted flex-none" />
         <span className="sr-only">Video URL</span>
         <input

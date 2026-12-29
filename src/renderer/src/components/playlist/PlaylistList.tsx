@@ -7,13 +7,24 @@ export interface PlaylistListProps {
   entries: PlaylistEntry[];
   selectedIndices: Set<number>;
   onToggleIndex: (index: number, isShiftKey: boolean) => void;
+  onSelectAll?: () => void;
   className?: string;
 }
+
+const PLACEHOLDER_GRADIENTS = [
+  'from-[#1E2A4A] to-[#111521]',
+  'from-[#281E40] to-[#12131F]',
+  'from-[#163140] to-[#0E1722]',
+  'from-[#3B261C] to-[#171316]',
+  'from-[#1B332B] to-[#101A19]',
+  'from-[#2D1F36] to-[#14121D]'
+];
 
 export const PlaylistList: React.FC<PlaylistListProps> = ({
   entries,
   selectedIndices,
   onToggleIndex,
+  onSelectAll,
   className = ''
 }) => {
   const parentRef = useRef<HTMLDivElement>(null);
@@ -27,30 +38,52 @@ export const PlaylistList: React.FC<PlaylistListProps> = ({
   });
 
   const handleKeyDown = (e: React.KeyboardEvent, index: number, available: boolean) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && onSelectAll) {
+      e.preventDefault();
+      onSelectAll();
+      return;
+    }
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      const next = Math.min(entries.length, index + 1);
+      setFocusedIndex(next);
+      rowVirtualizer.scrollToIndex(next - 1);
+      requestAnimationFrame(() => {
+        const nextEl = parentRef.current?.querySelector(`[data-index="${next}"]`) as HTMLElement | null;
+        nextEl?.focus();
+      });
+      return;
+    }
+
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      const prev = Math.max(1, index - 1);
+      setFocusedIndex(prev);
+      rowVirtualizer.scrollToIndex(prev - 1);
+      requestAnimationFrame(() => {
+        const prevEl = parentRef.current?.querySelector(`[data-index="${prev}"]`) as HTMLElement | null;
+        prevEl?.focus();
+      });
+      return;
+    }
+
     if (!available) return;
 
     if (e.key === ' ' || e.key === 'Enter') {
       e.preventDefault();
       onToggleIndex(index, e.shiftKey);
-    } else if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      const next = Math.min(entries.length, index + 1);
-      setFocusedIndex(next);
-      const nextEl = parentRef.current?.querySelector(`[data-index="${next}"]`) as HTMLElement;
-      nextEl?.focus();
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      const prev = Math.max(1, index - 1);
-      setFocusedIndex(prev);
-      const prevEl = parentRef.current?.querySelector(`[data-index="${prev}"]`) as HTMLElement;
-      prevEl?.focus();
     }
   };
+
+  const padWidth = Math.max(2, entries.length.toString().length);
 
   return (
     <div
       ref={parentRef}
-      className={`overflow-y-auto max-h-[560px] min-h-[300px] w-full divide-y divide-border-subtle/50 select-none ${className}`}
+      role="list"
+      aria-label="Playlist videos"
+      className={`overflow-y-auto max-h-[572px] min-h-[312px] w-full select-none ${className}`}
     >
       <div
         style={{
@@ -63,12 +96,15 @@ export const PlaylistList: React.FC<PlaylistListProps> = ({
           const entry = entries[virtualRow.index];
           const isSelected = selectedIndices.has(entry.index);
           const isAvailable = entry.available;
+          const grad = PLACEHOLDER_GRADIENTS[virtualRow.index % PLACEHOLDER_GRADIENTS.length];
+          const isLast = virtualRow.index === entries.length - 1;
 
           return (
             <div
               key={entry.id || virtualRow.index}
+              role="listitem"
               data-index={entry.index}
-              tabIndex={isAvailable ? 0 : -1}
+              tabIndex={0}
               style={{
                 position: 'absolute',
                 top: 0,
@@ -84,58 +120,65 @@ export const PlaylistList: React.FC<PlaylistListProps> = ({
               }}
               onKeyDown={(e) => handleKeyDown(e, entry.index, isAvailable)}
               onFocus={() => setFocusedIndex(entry.index)}
-              className={`flex items-center gap-3.5 px-3 h-[52px] cursor-pointer transition-colors ${
+              className={`flex items-center gap-3.5 px-4 h-[52px] transition-colors ${
+                !isLast ? 'border-b border-divider' : ''
+              } ${
                 !isAvailable
-                  ? 'opacity-35 cursor-not-allowed bg-transparent'
-                  : isSelected
-                  ? 'bg-surface/40 hover:bg-surface/60'
-                  : 'hover:bg-surface/20'
-              } ${focusedIndex === entry.index ? 'outline-none ring-1 ring-accent/30' : ''}`}
+                  ? 'opacity-45 cursor-not-allowed'
+                  : 'cursor-pointer hover:bg-surface/45'
+              } ${focusedIndex === entry.index ? 'outline-none ring-2 ring-inset ring-accent/40' : ''}`}
             >
               {/* Checkbox */}
               <div
-                className={`w-4 h-4 rounded-[4px] border flex items-center justify-center transition-colors flex-none ${
+                role="checkbox"
+                aria-checked={isSelected && isAvailable}
+                aria-disabled={!isAvailable}
+                className={`w-[18px] h-[18px] rounded-[5px] border flex items-center justify-center transition-all flex-none ${
                   !isAvailable
-                    ? 'border-border bg-transparent'
+                    ? 'border-border bg-inset/50'
                     : isSelected
-                    ? 'bg-accent border-accent text-onAccent shadow-sm'
-                    : 'border-border-strong bg-transparent hover:border-border'
+                      ? 'bg-accent border-accent text-onAccent'
+                      : 'border-border-strong bg-transparent hover:border-border-muted'
                 }`}
               >
                 {isSelected && isAvailable && <CheckIcon size={12} strokeWidth={3} />}
               </div>
 
               {/* Index Number */}
-              <span className="font-mono text-xs text-foreground-muted/70 w-5 flex-none select-none">
-                {entry.index.toString().padStart(2, '0')}
+              <span
+                className={`font-mono text-[12px] tabular-nums flex-none select-none ${
+                  padWidth >= 3 ? 'w-8' : 'w-6'
+                } ${isAvailable ? 'text-foreground-subtle' : 'text-foreground-subtle/60'}`}
+              >
+                {entry.index.toString().padStart(padWidth, '0')}
               </span>
 
               {/* 64x36 Thumbnail */}
-              <div className="relative w-16 h-9 rounded-[6px] overflow-hidden bg-surface border border-border-subtle flex-none shadow-sm">
-                {entry.thumbnailUrl ? (
+              <div className={`relative w-16 h-9 rounded-[6px] overflow-hidden bg-gradient-to-br ${grad} border border-border flex-none`}>
+                {entry.thumbnailUrl && isAvailable && (
                   <img
                     src={entry.thumbnailUrl}
-                    alt={entry.title}
+                    alt=""
                     loading="lazy"
-                    className="w-full h-full object-cover"
+                    className={`w-full h-full object-cover transition-opacity duration-150 ${
+                      isSelected ? 'opacity-100' : 'opacity-45'
+                    }`}
                     onError={(e) => {
                       (e.target as HTMLElement).style.display = 'none';
                     }}
                   />
-                ) : (
-                  <div className="w-full h-full bg-gradient-to-br from-surface to-surface-active" />
                 )}
               </div>
 
               {/* Title */}
               <div className="flex-1 min-w-0 pr-2">
                 <span
-                  className={`text-xs block truncate ${
+                  className={`text-[13.5px] block truncate transition-colors ${
                     !isAvailable
-                      ? 'text-foreground-muted line-through'
+                      ? 'text-foreground-subtle'
                       : isSelected
-                      ? 'text-foreground font-medium'
-                      : 'text-foreground-muted'
+                        ? 'text-foreground font-medium'
+                        : 'text-foreground-subtle font-normal'
                   }`}
                   title={entry.title}
                 >
@@ -144,13 +187,15 @@ export const PlaylistList: React.FC<PlaylistListProps> = ({
               </div>
 
               {/* Duration or Unavailable label */}
-              <div className="flex-none font-mono text-xs text-foreground-muted">
+              <div className="flex-none font-mono text-[12px] tabular-nums text-foreground-muted">
                 {!isAvailable ? (
-                  <span className="text-[11px] text-status-danger/70 font-sans">
+                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-surface text-foreground-subtle font-sans">
                     Unavailable
                   </span>
                 ) : (
-                  <span>{entry.durationFormatted}</span>
+                  <span className={isSelected ? 'text-foreground-muted' : 'text-foreground-subtle'}>
+                    {entry.durationFormatted}
+                  </span>
                 )}
               </div>
             </div>

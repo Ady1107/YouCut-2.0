@@ -81,4 +81,54 @@ describe('Updates Manager Real State Inspection', () => {
     expect(state.tools.ytdlp.name).toBe('yt-dlp');
     expect(state.tools.ffmpeg.name).toBe('FFmpeg');
   });
+
+  it('never flags fake FFmpeg updates when release version matches or is <14d newer', () => {
+    expect(
+      updatesManager.shouldFlagFfmpegUpdate(
+        '9.1-essentials_build-www.gyan.dev',
+        '9.1',
+        '2026-11-20',
+        Date.parse('2026-11-20T05:00:00Z'),
+        '',
+        0,
+        Date.parse('2026-12-29T00:00:00Z')
+      )
+    ).toBe(false);
+
+    expect(
+      updatesManager.shouldFlagFfmpegUpdate(
+        '9.1-essentials_build-www.gyan.dev',
+        '9.2',
+        '2027-01-10',
+        Date.parse('2026-11-20T05:00:00Z'),
+        '',
+        0,
+        Date.parse('2027-01-12T00:00:00Z')
+      )
+    ).toBe(true);
+
+    expect(
+      updatesManager.shouldFlagFfmpegUpdate(
+        'N-127579-g5cb9fcd211-20261016',
+        '2026-11-20-git',
+        '2026-11-20',
+        Date.parse('2026-10-16T00:00:00Z'),
+        '2026-11-20',
+        0,
+        Date.parse('2026-12-29T00:00:00Z')
+      )
+    ).toBe(false);
+
+    expect(
+      updatesManager.shouldFlagFfmpegUpdate(
+        'N-127579-g5cb9fcd211-20261016',
+        'nightly',
+        '2026-12-20',
+        Date.parse('2026-10-16T00:00:00Z'),
+        '2026-10-16',
+        Date.parse('2026-10-16T00:00:00Z'),
+        Date.parse('2026-12-29T00:00:00Z')
+      )
+    ).toBe(true);
+  });
 });

@@ -48,7 +48,7 @@ export const SettingsRoute: React.FC = () => {
 
   // Updates global state
   const [isCheckingAll, setIsCheckingAll] = useState<boolean>(false);
-  const [lastCheckedText, setLastCheckedText] = useState<string>('Last checked today, 14:02');
+  const [lastCheckedText, setLastCheckedText] = useState<string>(isFixture ? 'Last checked today, 14:02' : 'Not checked yet');
 
   // Subscribe to real updates state
   useEffect(() => {
@@ -154,17 +154,19 @@ export const SettingsRoute: React.FC = () => {
     if (window.api?.checkUpdates) {
       try {
         const res = await window.api.checkUpdates('all');
-        if (res) setUpdatesState(res);
+        if (res) {
+          setUpdatesState(res);
+          const avail = Object.values(res.tools || {}).filter((t: any) => t?.status === 'available');
+          if (avail.length > 0) {
+            showToast(`Update available for ${avail.map((t: any) => t.name).join(', ')}`, 'info');
+          } else {
+            showToast('All tools are up to date', 'success');
+          }
+        }
         setLastCheckedText('Last checked today, ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
-        showToast('All tools checked for updates', 'success');
       } catch {
         showToast('Could not check for updates', 'error');
       }
-    } else {
-      setTimeout(() => {
-        setIsCheckingAll(false);
-        showToast('All tools are up to date', 'success');
-      }, 1000);
     }
     setIsCheckingAll(false);
   };
@@ -192,11 +194,19 @@ export const SettingsRoute: React.FC = () => {
   };
 
   const handleCheckTool = async (tool: 'ytdlp' | 'ffmpeg' | 'youcut') => {
+    const label = tool === 'ytdlp' ? 'yt-dlp' : tool === 'ffmpeg' ? 'FFmpeg' : 'YouCut';
     if (window.api?.checkUpdates) {
       try {
-        showToast(`Checking for ${tool === 'ytdlp' ? 'yt-dlp' : tool === 'ffmpeg' ? 'FFmpeg' : 'YouCut'} updates...`, 'info');
         const st = await window.api.checkUpdates(tool);
-        if (st) setUpdatesState(st);
+        if (st) {
+          setUpdatesState(st);
+          const toolState = st.tools?.[tool];
+          if (toolState?.status === 'available') {
+            showToast(`${label} update available`, 'info');
+          } else {
+            showToast(`${label} is up to date`, 'success');
+          }
+        }
       } catch (e: any) {
         showToast(`Check failed: ${e.message}`, 'error');
       }
@@ -306,133 +316,178 @@ export const SettingsRoute: React.FC = () => {
           {/* 3 Equal Cards */}
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
             {/* Card 1: YouCut */}
-            <div id="update-card-youcut" className="w-full h-[288px] rounded-[20px] p-5 border border-[#232733] bg-[#14161D] flex flex-col justify-between box-border shadow-sm">
-              <div>
-                {/* Header Row */}
-                <div className="flex items-start justify-between">
-                  <div className="flex items-center gap-3.5">
-                    <div className="w-11 h-11 rounded-[12px] bg-accent flex items-center justify-center shrink-0 shadow-sm">
-                      <ScissorsIcon size={22} className="stroke-[#1A0805]" strokeWidth={2.4} />
-                    </div>
-                    <div>
-                      <div className="font-semibold text-base text-foreground tracking-tight leading-tight">
-                        YouCut
-                      </div>
-                      <div className="text-[13px] text-foreground-muted mt-0.5">Version 2.0.0</div>
-                    </div>
-                  </div>
-                  {/* Status Badge */}
-                  <div className="h-6 px-2.5 rounded-full bg-[#12261D] flex items-center gap-1.5 text-[12px] font-medium text-[#34D399]">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#34D399]" />
-                    <span>Up to date</span>
-                  </div>
-                </div>
+            {(() => {
+              const youcut = updatesState?.tools?.youcut;
+              const status = youcut?.status || 'upToDate';
+              const version = youcut?.version || '2.0.0';
+              const checkedAt = youcut?.checkedAt || (isFixture ? 'Checked today, 14:02' : 'Not checked yet');
+              const targetVer = youcut?.targetVersion || '';
 
-                <div className="text-[12.5px] text-foreground-muted mt-3">Checked today, 14:02</div>
-
-                {/* Middle State */}
-                <div className="mt-5 flex items-center gap-2 text-[13px] font-medium text-foreground">
-                  <CheckIcon size={16} className="text-[#34D399]" strokeWidth={2.4} />
-                  <span>You're on the latest version.</span>
-                </div>
-              </div>
-
-              <div>
-                {/* Toggle Row */}
-                <div className="flex items-center gap-3 pt-3 mb-4">
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={youcutAutoUpdate}
-                    onClick={() => {
-                      const next = !youcutAutoUpdate;
-                      setYoucutAutoUpdate(next);
-                      window.api?.patchSettings?.({ updates: { app: { checkOnStartup: next } } });
-                    }}
-                    className={`w-11 h-[26px] rounded-full transition-colors relative cursor-pointer focus:outline-none shrink-0 ${
-                      youcutAutoUpdate ? 'bg-accent' : 'bg-[#2A2E3B]'
-                    }`}
-                  >
-                    <span
-                      className={`block w-4 h-4 rounded-full bg-white transition-transform shadow-sm absolute top-[5px] ${
-                        youcutAutoUpdate ? 'left-[23px]' : 'left-[5px]'
-                      }`}
-                    />
-                  </button>
+              return (
+                <div id="update-card-youcut" className="w-full h-[288px] rounded-[20px] p-5 border border-border bg-card flex flex-col justify-between box-border shadow-sm">
                   <div>
-                    <div className="text-[13px] font-medium text-foreground leading-snug">
-                      Update automatically on startup
+                    {/* Header Row */}
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-11 h-11 rounded-[12px] bg-accent flex items-center justify-center shrink-0 shadow-sm">
+                          <ScissorsIcon size={22} className="stroke-[#1A0805]" strokeWidth={2.4} />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="font-semibold text-base text-foreground tracking-tight leading-tight">
+                            YouCut
+                          </div>
+                          <div className="text-[13px] text-foreground-muted mt-0.5 truncate">Version {version}</div>
+                        </div>
+                      </div>
+                      {/* Status Badge */}
+                      {status === 'available' ? (
+                        <div className="h-6 px-2.5 rounded-full bg-[#2B2212] flex items-center gap-1.5 text-[12px] font-medium text-[#D7A344] whitespace-nowrap shrink-0">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#D7A344]" />
+                          <span>Update available</span>
+                        </div>
+                      ) : status === 'checking' ? (
+                        <div className="h-6 px-2.5 rounded-full bg-surface flex items-center gap-1.5 text-[12px] font-medium text-foreground-muted whitespace-nowrap shrink-0">
+                          <RefreshCwIcon size={12} className="animate-spin" />
+                          <span>Checking...</span>
+                        </div>
+                      ) : (
+                        <div className="h-6 px-2.5 rounded-full bg-status-successTint flex items-center gap-1.5 text-[12px] font-medium text-status-success whitespace-nowrap shrink-0">
+                          <span className="w-1.5 h-1.5 rounded-full bg-status-success" />
+                          <span>Up to date</span>
+                        </div>
+                      )}
                     </div>
-                    <div className="text-[11.5px] text-foreground-muted leading-tight mt-0.5">
-                      The app checks each time it starts
+
+                    <div className="text-[12.5px] text-foreground-muted mt-3 truncate" title={checkedAt}>{checkedAt}</div>
+
+                    {/* Middle State */}
+                    {status === 'available' ? (
+                      <div className="mt-5 flex items-center justify-between text-[13px]">
+                        <span className="text-foreground font-medium">New version {targetVer} available</span>
+                      </div>
+                    ) : status === 'checking' ? (
+                      <div className="mt-5 flex items-center gap-2 text-[13px] text-foreground-muted">
+                        <RefreshCwIcon size={14} className="animate-spin text-accent" />
+                        <span>Checking GitHub for updates...</span>
+                      </div>
+                    ) : (
+                      <div className="mt-5 flex items-center gap-2 text-[13px] font-medium text-foreground">
+                        <CheckIcon size={16} className="text-status-success" strokeWidth={2.4} />
+                        <span>You&apos;re on the latest version.</span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    {/* Toggle Row */}
+                    <div className="flex items-center gap-3 pt-3 mb-4">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={youcutAutoUpdate}
+                        onClick={() => {
+                          const next = !youcutAutoUpdate;
+                          setYoucutAutoUpdate(next);
+                          window.api?.patchSettings?.({ updates: { app: { checkOnStartup: next } } });
+                        }}
+                        className={`w-11 h-[26px] rounded-full transition-colors relative cursor-pointer focus:outline-none shrink-0 ${
+                          youcutAutoUpdate ? 'bg-accent' : 'bg-track'
+                        }`}
+                      >
+                        <span
+                          className={`block w-4 h-4 rounded-full bg-white transition-transform shadow-sm absolute top-[5px] ${
+                            youcutAutoUpdate ? 'left-[23px]' : 'left-[5px]'
+                          }`}
+                        />
+                      </button>
+                      <div>
+                        <div className="text-[13px] font-medium text-foreground leading-snug">
+                          Update automatically on startup
+                        </div>
+                        <div className="text-[11.5px] text-foreground-muted leading-tight mt-0.5">
+                          The app checks each time it starts
+                        </div>
+                      </div>
                     </div>
+
+                    {/* Bottom Button */}
+                    {status === 'available' ? (
+                      <button
+                        type="button"
+                        onClick={() => window.api?.applyUpdate?.('youcut')}
+                        className="w-full h-11 rounded-[12px] bg-accent text-onAccent text-sm font-semibold flex items-center justify-center gap-2 hover:brightness-105 active:scale-98 transition-all shadow-sm cursor-pointer"
+                      >
+                        <DownloadIcon size={17} strokeWidth={2.4} />
+                        <span>Update now</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={status === 'checking'}
+                        onClick={() => handleCheckTool('youcut')}
+                        className="w-full h-11 rounded-[12px] border border-border-strong bg-surface text-foreground text-sm font-medium flex items-center justify-center gap-2 hover:bg-surface-hover active:scale-98 transition-all cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCwIcon size={15} className={status === 'checking' ? 'animate-spin' : ''} />
+                        <span>Check for updates</span>
+                      </button>
+                    )}
                   </div>
                 </div>
-
-                {/* Bottom Button */}
-                <button
-                  type="button"
-                  onClick={() => showToast('YouCut is up to date', 'success')}
-                  className="w-full h-11 rounded-[12px] border border-[#2A2E3B] bg-[#1B1E27] text-foreground text-sm font-medium flex items-center justify-center gap-2 hover:bg-[#222632] active:scale-98 transition-all cursor-pointer"
-                >
-                  <RefreshCwIcon size={15} />
-                  <span>Check for updates</span>
-                </button>
-              </div>
-            </div>
+              );
+            })()}
 
             {/* Card 2: yt-dlp */}
             {(() => {
               const ytdlp = updatesState?.tools?.ytdlp;
               const status = ytdlp?.status || (isFixture ? 'downloading' : 'upToDate');
-              const version = ytdlp?.version || '2026.10.26';
+              const version = ytdlp?.version || (isFixture ? '2026.10.26' : 'Checking...');
               const progress = ytdlp?.progress !== undefined ? ytdlp.progress : (isFixture ? 64 : 0);
               const speed = ytdlp?.speed || (isFixture ? '5.2 MB/s' : '');
               const targetVer = ytdlp?.targetVersion || (isFixture ? 'v2026.11.12' : '');
-              const checkedAt = ytdlp?.checkedAt || 'Download engine · checked today';
+              const checkedAt = ytdlp?.checkedAt || 'Download engine';
 
               return (
-                <div className="w-full h-[288px] rounded-[20px] p-5 border border-[#232733] bg-[#14161D] flex flex-col justify-between box-border shadow-sm">
+                <div className="w-full h-[288px] rounded-[20px] p-5 border border-border bg-card flex flex-col justify-between box-border shadow-sm">
                   <div>
                     {/* Header Row */}
-                    <div className="flex items-start justify-between">
-                      <div className="flex items-center gap-3.5">
-                        <div className="w-11 h-11 rounded-[12px] bg-[#1B1E27] border border-[#2A2E3B] flex items-center justify-center shrink-0">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-11 h-11 rounded-[12px] bg-surface border border-border-strong flex items-center justify-center shrink-0">
                           <DownloadIcon size={20} className="text-foreground" strokeWidth={2} />
                         </div>
-                        <div>
+                        <div className="min-w-0">
                           <div className="font-semibold text-base text-foreground tracking-tight leading-tight">
                             yt-dlp
                           </div>
-                          <div className="text-[13px] text-foreground-muted mt-0.5 font-mono">
+                          <div className="text-[13px] text-foreground-muted mt-0.5 font-mono truncate">
                             Version {version}
                           </div>
                         </div>
                       </div>
                       {/* Status Badge */}
                       {status === 'downloading' || status === 'installing' ? (
-                        <div className="h-6 px-2.5 rounded-full bg-[#2A1B19] flex items-center gap-1.5 text-[12px] font-medium text-[#FB923C]">
-                          <span className="w-1.5 h-1.5 rounded-full bg-[#FB923C] animate-pulse" />
+                        <div className="h-6 px-2.5 rounded-full bg-accent-tint flex items-center gap-1.5 text-[12px] font-medium text-accent-tintText whitespace-nowrap shrink-0">
+                          <span className="w-1.5 h-1.5 rounded-full bg-accent animate-pulse" />
                           <span>{status === 'installing' ? 'Installing' : 'Updating'}</span>
                         </div>
                       ) : status === 'available' ? (
-                        <div className="h-6 px-2.5 rounded-full bg-[#2B2212] flex items-center gap-1.5 text-[12px] font-medium text-[#D7A344]">
+                        <div className="h-6 px-2.5 rounded-full bg-[#2B2212] flex items-center gap-1.5 text-[12px] font-medium text-[#D7A344] whitespace-nowrap shrink-0">
                           <span className="w-1.5 h-1.5 rounded-full bg-[#D7A344]" />
                           <span>Update available</span>
                         </div>
                       ) : status === 'checking' ? (
-                        <div className="h-6 px-2.5 rounded-full bg-[#1B1E27] flex items-center gap-1.5 text-[12px] font-medium text-foreground-muted">
+                        <div className="h-6 px-2.5 rounded-full bg-surface flex items-center gap-1.5 text-[12px] font-medium text-foreground-muted whitespace-nowrap shrink-0">
                           <RefreshCwIcon size={12} className="animate-spin" />
                           <span>Checking...</span>
                         </div>
                       ) : status === 'error' ? (
-                        <div className="h-6 px-2.5 rounded-full bg-status-dangerTint flex items-center gap-1.5 text-[12px] font-medium text-status-danger">
+                        <div className="h-6 px-2.5 rounded-full bg-status-dangerTint flex items-center gap-1.5 text-[12px] font-medium text-status-danger whitespace-nowrap shrink-0">
                           <span className="w-1.5 h-1.5 rounded-full bg-status-danger" />
                           <span>Error</span>
                         </div>
                       ) : (
-                        <div className="h-6 px-2.5 rounded-full bg-[#12261D] flex items-center gap-1.5 text-[12px] font-medium text-[#34D399]">
-                          <span className="w-1.5 h-1.5 rounded-full bg-[#34D399]" />
+                        <div className="h-6 px-2.5 rounded-full bg-status-successTint flex items-center gap-1.5 text-[12px] font-medium text-status-success whitespace-nowrap shrink-0">
+                          <span className="w-1.5 h-1.5 rounded-full bg-status-success" />
                           <span>Up to date</span>
                         </div>
                       )}
@@ -551,55 +606,55 @@ export const SettingsRoute: React.FC = () => {
             {(() => {
               const ffmpeg = updatesState?.tools?.ffmpeg;
               const status = ffmpeg?.status || (isFixture ? 'available' : 'upToDate');
-              const version = ffmpeg?.version || 'N-127579-g5cb9fcd2..';
+              const version = ffmpeg?.version || (isFixture ? 'N-127579-g5cb9fcd2..' : 'Checking...');
               const progress = ffmpeg?.progress !== undefined ? ffmpeg.progress : 0;
               const speed = ffmpeg?.speed || '';
               const buildDate = ffmpeg?.newBuildDate || (isFixture ? '2026-11-12' : '');
               const buildSize = ffmpeg?.newBuildSize || (isFixture ? '82 MB' : '');
-              const checkedAt = ffmpeg?.checkedAt || 'Video tools · checked today';
+              const checkedAt = ffmpeg?.checkedAt || 'Video tools';
 
               return (
-                <div className="w-full h-[288px] rounded-[20px] p-5 border border-[#232733] bg-[#14161D] flex flex-col justify-between box-border shadow-sm">
+                <div className="w-full h-[288px] rounded-[20px] p-5 border border-border bg-card flex flex-col justify-between box-border shadow-sm">
                   <div>
                     {/* Header Row */}
-                    <div className="flex items-start justify-between">
-                      <div className="flex items-center gap-3.5">
-                        <div className="w-11 h-11 rounded-[12px] bg-[#1B1E27] border border-[#2A2E3B] flex items-center justify-center shrink-0">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-11 h-11 rounded-[12px] bg-surface border border-border-strong flex items-center justify-center shrink-0">
                           <FilmIcon size={20} className="text-foreground" strokeWidth={2} />
                         </div>
-                        <div>
+                        <div className="min-w-0">
                           <div className="font-semibold text-base text-foreground tracking-tight leading-tight">
                             FFmpeg
                           </div>
-                          <div className="text-[13px] text-foreground-muted mt-0.5 font-mono truncate max-w-[130px]" title={version}>
+                          <div className="text-[13px] text-foreground-muted mt-0.5 font-mono truncate max-w-[145px]" title={version}>
                             {version}
                           </div>
                         </div>
                       </div>
                       {/* Status Badge */}
                       {status === 'downloading' || status === 'installing' ? (
-                        <div className="h-6 px-2.5 rounded-full bg-[#2A1B19] flex items-center gap-1.5 text-[12px] font-medium text-[#FB923C]">
-                          <span className="w-1.5 h-1.5 rounded-full bg-[#FB923C] animate-pulse" />
+                        <div className="h-6 px-2.5 rounded-full bg-accent-tint flex items-center gap-1.5 text-[12px] font-medium text-accent-tintText whitespace-nowrap shrink-0">
+                          <span className="w-1.5 h-1.5 rounded-full bg-accent animate-pulse" />
                           <span>{status === 'installing' ? 'Installing' : 'Updating'}</span>
                         </div>
                       ) : status === 'available' ? (
-                        <div className="h-6 px-2.5 rounded-full bg-[#2B2212] flex items-center gap-1.5 text-[12px] font-medium text-[#D7A344]">
+                        <div className="h-6 px-2.5 rounded-full bg-[#2B2212] flex items-center gap-1.5 text-[12px] font-medium text-[#D7A344] whitespace-nowrap shrink-0">
                           <span className="w-1.5 h-1.5 rounded-full bg-[#D7A344]" />
                           <span>Update available</span>
                         </div>
                       ) : status === 'checking' ? (
-                        <div className="h-6 px-2.5 rounded-full bg-[#1B1E27] flex items-center gap-1.5 text-[12px] font-medium text-foreground-muted">
+                        <div className="h-6 px-2.5 rounded-full bg-surface flex items-center gap-1.5 text-[12px] font-medium text-foreground-muted whitespace-nowrap shrink-0">
                           <RefreshCwIcon size={12} className="animate-spin" />
                           <span>Checking...</span>
                         </div>
                       ) : status === 'error' ? (
-                        <div className="h-6 px-2.5 rounded-full bg-status-dangerTint flex items-center gap-1.5 text-[12px] font-medium text-status-danger">
+                        <div className="h-6 px-2.5 rounded-full bg-status-dangerTint flex items-center gap-1.5 text-[12px] font-medium text-status-danger whitespace-nowrap shrink-0">
                           <span className="w-1.5 h-1.5 rounded-full bg-status-danger" />
                           <span>Error</span>
                         </div>
                       ) : (
-                        <div className="h-6 px-2.5 rounded-full bg-[#12261D] flex items-center gap-1.5 text-[12px] font-medium text-[#34D399]">
-                          <span className="w-1.5 h-1.5 rounded-full bg-[#34D399]" />
+                        <div className="h-6 px-2.5 rounded-full bg-status-successTint flex items-center gap-1.5 text-[12px] font-medium text-status-success whitespace-nowrap shrink-0">
+                          <span className="w-1.5 h-1.5 rounded-full bg-status-success" />
                           <span>Up to date</span>
                         </div>
                       )}
@@ -1066,21 +1121,28 @@ export const SettingsRoute: React.FC = () => {
 
               {/* Version rows */}
               <div className="space-y-0 text-[13px]">
-                <div className="py-2.5 border-b border-[#1E212B] flex items-center justify-between">
+                <div className="py-2.5 border-b border-divider flex items-center justify-between gap-3">
                   <span className="text-foreground-muted font-medium">YouCut</span>
-                  <span className="font-semibold text-foreground">v2.0.0</span>
-                </div>
-                <div className="py-2.5 border-b border-[#1E212B] flex items-center justify-between">
-                  <span className="text-foreground-muted font-medium">yt-dlp</span>
-                  <span className="font-semibold text-foreground">v2026.10.26</span>
-                </div>
-                <div className="py-2.5 border-b border-[#1E212B] flex items-center justify-between">
-                  <span className="text-foreground-muted font-medium">FFmpeg</span>
-                  <span className="font-mono text-[12px] text-foreground select-all">
-                    N-127579-g5cb9fcd211-20261016
+                  <span className="font-semibold text-foreground">
+                    v{updatesState?.tools?.youcut?.version || '2.0.0'}
                   </span>
                 </div>
-                <div className="py-2.5 border-b border-[#1E212B] flex items-center justify-between">
+                <div className="py-2.5 border-b border-divider flex items-center justify-between gap-3">
+                  <span className="text-foreground-muted font-medium">yt-dlp</span>
+                  <span className="font-semibold text-foreground font-mono">
+                    {updatesState?.tools?.ytdlp?.version ? `v${updatesState.tools.ytdlp.version.replace(/^v/, '')}` : 'Checking...'}
+                  </span>
+                </div>
+                <div className="py-2.5 border-b border-divider flex items-center justify-between gap-3">
+                  <span className="text-foreground-muted font-medium">FFmpeg</span>
+                  <span
+                    className="font-mono text-[12px] text-foreground select-all truncate max-w-[260px]"
+                    title={updatesState?.tools?.ffmpeg?.version || ''}
+                  >
+                    {updatesState?.tools?.ffmpeg?.version || 'Checking...'}
+                  </span>
+                </div>
+                <div className="py-2.5 border-b border-divider flex items-center justify-between gap-3">
                   <span className="text-foreground-muted font-medium">JS Runtime</span>
                   <span className={`font-semibold ${jsRuntimeLabel.startsWith('None') ? 'text-status-danger' : 'text-foreground'}`}>
                     {jsRuntimeLabel}

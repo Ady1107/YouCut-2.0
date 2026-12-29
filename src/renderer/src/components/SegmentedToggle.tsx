@@ -9,6 +9,7 @@ export interface SegmentedToggleProps<T extends string> {
   options: ToggleOption<T>[];
   value: T;
   onChange: (val: T) => void;
+  fullWidth?: boolean;
   className?: string;
 }
 
@@ -16,12 +17,13 @@ export function SegmentedToggle<T extends string>({
   options,
   value,
   onChange,
+  fullWidth = false,
   className = ''
 }: SegmentedToggleProps<T>) {
   return (
     <div
-      role="group"
-      className={`flex p-1 rounded-[14px] bg-[#0F1116] border border-border box-border ${className}`}
+      role="tablist"
+      className={`${fullWidth ? 'flex w-full' : 'inline-flex'} items-center gap-1 p-1 rounded-[14px] bg-inset border border-border box-border ${className}`}
     >
       {options.map((opt) => {
         const isSelected = opt.value === value;
@@ -29,11 +31,13 @@ export function SegmentedToggle<T extends string>({
           <button
             key={opt.value}
             type="button"
+            role="tab"
+            aria-selected={isSelected}
             onClick={() => onChange(opt.value)}
-            className={`flex-1 h-10 rounded-[10px] text-sm font-sans transition-all duration-150 flex items-center justify-center select-none ${
+            className={`${fullWidth ? 'flex-1' : 'min-w-[80px] px-5'} h-9 rounded-[10px] text-[13.5px] font-sans whitespace-nowrap transition-all duration-150 flex items-center justify-center select-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
               isSelected
-                ? 'bg-accent text-[#1A0805] font-semibold shadow-sm'
-                : 'bg-transparent text-foreground-muted font-medium hover:text-foreground'
+                ? 'bg-accent text-onAccent font-semibold shadow-sm'
+                : 'bg-transparent text-foreground-muted font-medium hover:text-foreground hover:bg-surface/60'
             }`}
           >
             {opt.label}

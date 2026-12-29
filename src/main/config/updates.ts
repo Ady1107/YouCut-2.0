@@ -49,6 +49,8 @@ class UpdatesManager {
   private abortControllers: Map<ToolId, AbortController> = new Map();
   private lastManualCheckTime: number = 0;
   private isFixture: boolean;
+  private versionsLoaded = false;
+  private versionsPromise: Promise<void> | null = null;
 
   constructor() {
     this.isFixture =
@@ -66,15 +68,15 @@ class UpdatesManager {
           name: 'YouCut',
           version: '2.0.0',
           status: 'upToDate',
-          checkedAt: this.isFixture ? 'today, 14:02' : 'Checked today, 14:02',
+          checkedAt: this.isFixture ? 'today, 14:02' : (settings.updates.lastCheckedAt ? `Checked ${settings.updates.lastCheckedAt}` : 'Not checked yet'),
           autoUpdate: settings.updates.app.checkOnStartup
         },
         ytdlp: {
           id: 'ytdlp',
           name: 'yt-dlp',
-          version: '2026.10.26',
+          version: this.isFixture ? '2026.10.26' : 'Checking...',
           status: this.isFixture ? 'downloading' : 'upToDate',
-          checkedAt: this.isFixture ? 'Download engine · started just now' : 'Download engine · checked today',
+          checkedAt: this.isFixture ? 'Download engine · started just now' : 'Download engine',
           progress: this.isFixture ? 64 : 0,
           speed: this.isFixture ? '5.2 MB/s' : '',
           targetVersion: this.isFixture ? 'v2026.11.12' : '',
@@ -83,9 +85,9 @@ class UpdatesManager {
         ffmpeg: {
           id: 'ffmpeg',
           name: 'FFmpeg',
-          version: 'N-127579-g5cb9fcd211-20261016',
+          version: this.isFixture ? 'N-127579-g5cb9fcd211-20261016' : 'Checking...',
           status: this.isFixture ? 'available' : 'upToDate',
-          checkedAt: this.isFixture ? 'Video tools · checked today, 14:02' : 'Video tools · checked today',
+          checkedAt: this.isFixture ? 'Video tools · checked today, 14:02' : 'Video tools',
           newBuildDate: this.isFixture ? '2026-11-12' : '',
           newBuildSize: this.isFixture ? '82 MB' : '',
           autoUpdate: settings.updates.ffmpeg.autoUpdate
@@ -93,8 +95,8 @@ class UpdatesManager {
       }
     };
 
-    if (!this.isFixture) {
-      this.initRealVersions();
+    if (!this.isFixture && !process.env.VITEST) {
+      this.versionsPromise = this.initRealVersions();
     }
   }
 
@@ -103,7 +105,7 @@ class UpdatesManager {
   }
 
   private broadcastState(): void {
-    const windows = BrowserWindow.getAllWindows();
+    const windows = BrowserWindow?.getAllWindows?.() || [];
     for (const win of windows) {
       if (!win.isDestroyed()) {
         win.webContents.send('updates:state', this.getState());
@@ -111,46 +113,82 @@ class UpdatesManager {
     }
   }
 
-  private initRealVersions(): void {
+  private runExecFile(cmd: string, args: string[]): Promise<string> {
+    return new Promise((resolve, reject) => {
+      execFile(cmd, args, { timeout: 10000 }, (err, stdout) => {
+        if (err) reject(err);
+        else resolve(stdout || '');
+      });
+    });
+  }
+
+  private async ensureRealVersionsLoaded(): Promise<void> {
+    if (this.isFixture) return;
+    if (!this.versionsPromise) {
+      this.versionsPromise = this.initRealVersions();
+    }
+    await this.versionsPromise;
+    if (!this.versionsLoaded) {
+      this.versionsPromise = this.initRealVersions();
+      await this.versionsPromise;
+    }
+  }
+
+  private async initRealVersions(): Promise<void> {
     try {
       this.state.tools.youcut.version = app?.getVersion ? app.getVersion() : '2.0.0';
     } catch {
       this.state.tools.youcut.version = '2.0.0';
     }
 
+    const tasks: Promise<void>[] = [];
+
     const ytdlpPath = getBinaryPath('yt-dlp');
     if (fs.existsSync(ytdlpPath)) {
-      execFile(ytdlpPath, ['--version'], (err, stdout) => {
-        if (!err && stdout.trim()) {
-          this.state.tools.ytdlp.version = stdout.trim();
-          this.broadcastState();
-        }
-      });
+      tasks.push(
+        this.runExecFile(ytdlpPath, ['--version'])
+          .then((stdout) => {
+            if (stdout.trim()) this.state.tools.ytdlp.version = stdout.trim();
+          })
+          .catch(() => {})
+      );
     }
 
     const ffmpegPath = getBinaryPath('ffmpeg');
     if (fs.existsSync(ffmpegPath)) {
-      execFile(ffmpegPath, ['-version'], (err, stdout) => {
-        if (!err && stdout.trim()) {
-          const firstLine = stdout.split('\n')[0].trim();
-          const match = firstLine.match(/ffmpeg version\s+([^\s]+)/i);
-          this.state.tools.ffmpeg.version = match ? match[1] : firstLine;
-          this.broadcastState();
-        }
-      });
+      tasks.push(
+        this.runExecFile(ffmpegPath, ['-version'])
+          .then((stdout) => {
+            if (stdout.trim()) {
+              const firstLine = stdout.split(/\r?\n/)[0].trim();
+              const match = firstLine.match(/ffmpeg version\s+([^\s]+)/i);
+              this.state.tools.ffmpeg.version = match ? match[1] : firstLine;
+            }
+          })
+          .catch(() => {})
+      );
     }
+
+    await Promise.allSettled(tasks);
+    this.versionsLoaded = true;
+    this.broadcastState();
   }
 
   public async checkUpdates(target: 'all' | ToolId = 'all'): Promise<UpdatesState> {
     const now = Date.now();
-    if (now - this.lastManualCheckTime < 3000 && !this.isFixture) {
+    if (target === 'all' && now - this.lastManualCheckTime < 2500 && !this.isFixture) {
       return this.getState();
     }
-    this.lastManualCheckTime = now;
+    if (target === 'all') {
+      this.lastManualCheckTime = now;
+    }
 
     if (this.isFixture) {
       return this.getState();
     }
+
+    // Always read the REAL installed versions before comparing against GitHub!
+    await this.ensureRealVersionsLoaded();
 
     if (target === 'all') {
       this.state.isCheckingAll = true;
@@ -194,23 +232,33 @@ class UpdatesManager {
         headers: { 'User-Agent': 'YouCut-2.0-App' }
       });
       if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
+        // No published release (404) or transient error: never show a fake update
+        this.state.tools.youcut.status = 'upToDate';
+        this.state.tools.youcut.targetVersion = '';
+        this.state.tools.youcut.downloadUrl = '';
+        this.state.tools.youcut.checkedAt = 'Checked today, ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        this.broadcastState();
+        return;
       }
       const data: any = await res.json();
       const latestTag = (data.tag_name || '').replace(/^v/, '');
       const currentVersion = app?.getVersion ? app.getVersion() : '2.0.0';
 
-      if (this.isNewerSemver(latestTag, currentVersion)) {
+      if (latestTag && this.isNewerSemver(latestTag, currentVersion)) {
         this.state.tools.youcut.status = 'available';
         this.state.tools.youcut.targetVersion = `v${latestTag}`;
         this.state.tools.youcut.downloadUrl = data.html_url;
         this.state.tools.youcut.releaseNotes = data.body || '';
       } else {
         this.state.tools.youcut.status = 'upToDate';
+        this.state.tools.youcut.targetVersion = '';
+        this.state.tools.youcut.downloadUrl = '';
       }
       this.state.tools.youcut.checkedAt = 'Checked today, ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     } catch {
       this.state.tools.youcut.status = 'upToDate';
+      this.state.tools.youcut.targetVersion = '';
+      this.state.tools.youcut.downloadUrl = '';
       this.state.tools.youcut.checkedAt = 'Checked today, ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     }
     this.broadcastState();
@@ -218,6 +266,7 @@ class UpdatesManager {
 
   private async checkYtDlpUpdate(): Promise<void> {
     try {
+      await this.ensureRealVersionsLoaded();
       const res = await fetch('https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest', {
         headers: { 'User-Agent': 'YouCut-2.0-App' }
       });
@@ -225,47 +274,77 @@ class UpdatesManager {
         throw new Error(`HTTP ${res.status}`);
       }
       const data: any = await res.json();
-      const latestTag = (data.tag_name || '').replace(/^v/, '');
-      const currentVer = this.state.tools.ytdlp.version;
+      const latestTag = (data.tag_name || '').replace(/^v/, '').trim();
+      const currentVer = (this.state.tools.ytdlp.version || '').trim();
 
-      if (this.compareYtDlpVersions(latestTag, currentVer) > 0) {
+      const hasRealInstalled = /^\d{4}\.\d{1,2}\.\d{1,2}/.test(currentVer);
+      if (hasRealInstalled && latestTag && this.compareYtDlpVersions(latestTag, currentVer) > 0) {
         this.state.tools.ytdlp.status = 'available';
         this.state.tools.ytdlp.targetVersion = `v${latestTag}`;
         this.state.tools.ytdlp.downloadUrl = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe';
       } else {
         this.state.tools.ytdlp.status = 'upToDate';
+        this.state.tools.ytdlp.targetVersion = '';
+        this.state.tools.ytdlp.downloadUrl = '';
       }
       this.state.tools.ytdlp.checkedAt = 'Download engine · checked today, ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     } catch {
       this.state.tools.ytdlp.status = 'upToDate';
+      this.state.tools.ytdlp.targetVersion = '';
+      this.state.tools.ytdlp.downloadUrl = '';
       this.state.tools.ytdlp.checkedAt = 'Download engine · checked today, ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     }
     this.broadcastState();
   }
 
+  public shouldFlagFfmpegUpdate(
+    installedVersion: string,
+    remoteTag: string,
+    publishedDate: string,
+    installedMtimeMs: number,
+    lastInstalledBuildDate: string,
+    lastUpdatedMs: number,
+    nowMs = Date.now()
+  ): boolean {
+    const cleanRemoteTag = (remoteTag || '').replace(/^v/i, '').trim();
+    const cleanInstalled = (installedVersion || '').trim();
+
+    // 1. Release builds (e.g. "9.1" vs "9.1-essentials_build-www.gyan.dev")
+    const remoteSemver = cleanRemoteTag.match(/^(\d+(?:\.\d+)+)/)?.[1];
+    const installedSemver = cleanInstalled.match(/^(\d+(?:\.\d+)+)/)?.[1];
+    if (remoteSemver && installedSemver) {
+      return this.compareYtDlpVersions(remoteSemver, installedSemver) > 0;
+    }
+
+    // 2. Nightly / git builds: compare build date with 14-day threshold (Spec Section 8)
+    if (lastInstalledBuildDate && publishedDate && lastInstalledBuildDate === publishedDate) {
+      return false;
+    }
+    const fourteenDaysMs = 14 * 24 * 60 * 60 * 1000;
+    if (lastUpdatedMs > 0 && nowMs - lastUpdatedMs < fourteenDaysMs) {
+      return false;
+    }
+    const publishedTimestamp = publishedDate ? new Date(publishedDate).getTime() : 0;
+    if (publishedTimestamp > 0 && installedMtimeMs > 0) {
+      return publishedTimestamp - installedMtimeMs >= fourteenDaysMs;
+    }
+    return false;
+  }
+
   private async checkFfmpegUpdate(): Promise<void> {
     try {
+      await this.ensureRealVersionsLoaded();
       const res = await fetch('https://api.github.com/repos/GyanD/codexffmpeg/releases/latest', {
         headers: { 'User-Agent': 'YouCut-2.0-App' }
       });
       if (res.ok) {
         const data: any = await res.json();
+        const remoteTag = (data.tag_name || '').trim();
         const publishedDate = data.published_at ? data.published_at.slice(0, 10) : '';
         const asset = Array.isArray(data.assets)
           ? data.assets.find((a: any) => a.name && a.name.includes('essentials_build.zip'))
           : null;
 
-        if (asset && asset.browser_download_url) {
-          this.state.tools.ffmpeg.downloadUrl = asset.browser_download_url;
-          this.state.tools.ffmpeg.newBuildSize = `${Math.round(asset.size / (1024 * 1024))} MB`;
-        } else {
-          this.state.tools.ffmpeg.downloadUrl = 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip';
-          this.state.tools.ffmpeg.newBuildSize = '82 MB';
-        }
-
-        this.state.tools.ffmpeg.newBuildDate = publishedDate || 'Recent build';
-
-        // Check if current installed FFmpeg is up to date or updated within 14 days (Spec Section 8)
         const ffmpegPath = getBinaryPath('ffmpeg');
         let installedMtime = 0;
         if (fs.existsSync(ffmpegPath)) {
@@ -278,29 +357,46 @@ class UpdatesManager {
         const lastInstalledDate = (settings.updates as any)?.ffmpegInstalledBuildDate || '';
         const lastUpdateTimestamp = (settings.updates as any)?.ffmpegLastUpdated || 0;
 
-        const publishedTimestamp = publishedDate ? new Date(publishedDate).getTime() : 0;
-        const isRecentlyUpdated = (Date.now() - lastUpdateTimestamp < 14 * 24 * 60 * 60 * 1000) ||
-                                  (installedMtime > 0 && Date.now() - installedMtime < 14 * 24 * 60 * 60 * 1000);
-        const isSameDate = Boolean(lastInstalledDate && publishedDate && lastInstalledDate === publishedDate);
+        const updateAvailable = this.shouldFlagFfmpegUpdate(
+          this.state.tools.ffmpeg.version,
+          remoteTag,
+          publishedDate,
+          installedMtime,
+          lastInstalledDate,
+          lastUpdateTimestamp
+        );
 
-        // Spec: Flag "Update available" only if latest build is at least 14 days newer than the installed one
-        const isAtLeast14DaysNewer = publishedTimestamp > 0 && installedMtime > 0
-          ? (publishedTimestamp - installedMtime >= 14 * 24 * 60 * 60 * 1000)
-          : false;
-
-        if (!isSameDate && !isRecentlyUpdated && isAtLeast14DaysNewer) {
+        if (updateAvailable) {
           this.state.tools.ffmpeg.status = 'available';
+          this.state.tools.ffmpeg.targetVersion = remoteTag ? `v${remoteTag.replace(/^v/i, '')}` : '';
+          this.state.tools.ffmpeg.newBuildDate = publishedDate || 'Recent build';
+          this.state.tools.ffmpeg.downloadUrl = asset?.browser_download_url || 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip';
+          this.state.tools.ffmpeg.newBuildSize = asset?.size
+            ? `${Math.round(asset.size / 1_000_000)} MB`
+            : '';
         } else {
           this.state.tools.ffmpeg.status = 'upToDate';
+          this.state.tools.ffmpeg.targetVersion = '';
+          this.state.tools.ffmpeg.newBuildDate = '';
+          this.state.tools.ffmpeg.newBuildSize = '';
+          this.state.tools.ffmpeg.downloadUrl = '';
         }
 
         this.state.tools.ffmpeg.checkedAt = 'Video tools · checked today, ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       } else {
         this.state.tools.ffmpeg.status = 'upToDate';
+        this.state.tools.ffmpeg.targetVersion = '';
+        this.state.tools.ffmpeg.newBuildDate = '';
+        this.state.tools.ffmpeg.newBuildSize = '';
+        this.state.tools.ffmpeg.downloadUrl = '';
         this.state.tools.ffmpeg.checkedAt = 'Video tools · checked today';
       }
     } catch {
       this.state.tools.ffmpeg.status = 'upToDate';
+      this.state.tools.ffmpeg.targetVersion = '';
+      this.state.tools.ffmpeg.newBuildDate = '';
+      this.state.tools.ffmpeg.newBuildSize = '';
+      this.state.tools.ffmpeg.downloadUrl = '';
       this.state.tools.ffmpeg.checkedAt = 'Video tools · checked today';
     }
     this.broadcastState();
@@ -439,8 +535,13 @@ class UpdatesManager {
 
           this.state.tools.ytdlp.version = newVer;
           this.state.tools.ytdlp.status = 'upToDate';
+          this.state.tools.ytdlp.targetVersion = '';
+          this.state.tools.ytdlp.downloadUrl = '';
           this.state.tools.ytdlp.progress = 100;
           this.state.tools.ytdlp.checkedAt = 'Updated just now';
+          settingsManager.patchSettings({
+            updates: { ytdlpLastUpdated: Date.now() } as any
+          });
           this.broadcastState();
         });
       } catch (err: any) {
@@ -514,11 +615,22 @@ class UpdatesManager {
               }
 
               execFile(path.join(binDir, 'ffmpeg.exe'), ['-version'], (err, stdout) => {
-                const firstLine = stdout ? stdout.split('\n')[0].trim() : '';
+                const firstLine = stdout ? stdout.split(/\r?\n/)[0].trim() : '';
                 const match = firstLine.match(/ffmpeg version\s+([^\s]+)/i);
+                const installedDate = this.state.tools.ffmpeg.newBuildDate || new Date().toISOString().slice(0, 10);
                 this.state.tools.ffmpeg.version = match ? match[1] : 'Latest';
                 this.state.tools.ffmpeg.status = 'upToDate';
+                this.state.tools.ffmpeg.targetVersion = '';
+                this.state.tools.ffmpeg.newBuildDate = '';
+                this.state.tools.ffmpeg.newBuildSize = '';
+                this.state.tools.ffmpeg.downloadUrl = '';
                 this.state.tools.ffmpeg.checkedAt = 'Updated just now';
+                settingsManager.patchSettings({
+                  updates: {
+                    ffmpegInstalledBuildDate: installedDate,
+                    ffmpegLastUpdated: Date.now()
+                  } as any
+                });
                 this.broadcastState();
               });
             } else {

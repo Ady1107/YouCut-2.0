@@ -342,14 +342,15 @@ function detectJsRuntime() {
 ipcMain.handle('diagnostics:get', () => {
   const settings = settingsManager.getSettings();
   const jsRuntime = detectJsRuntime();
+  const updState = updatesManager.getState();
   const diagnostics = {
     app: 'YouCut v2.0',
     platform: process.platform,
     arch: process.arch,
     binaries: {
-      ytdlp: '2026.10.26',
-      ffmpeg: 'N-127579-g5cb9fcd211-20261016',
-      ffprobe: '7.1',
+      ytdlp: updState.tools.ytdlp.version,
+      ffmpeg: updState.tools.ffmpeg.version,
+      ffprobe: updState.tools.ffmpeg.version,
       deno: jsRuntime.version,
       denoPath: jsRuntime.path
     },

@@ -747,11 +747,22 @@ export const YouTubeRoute: React.FC = () => {
           />
 
           {isPlaylistLoading && (
-            <Card className="p-12 rounded-[18px] bg-card border-border-strong flex flex-col items-center justify-center gap-3">
-              <div className="w-8 h-8 border-3 border-accent border-t-transparent rounded-full animate-spin" />
-              <span className="text-xs font-medium text-foreground-muted">
-                Fetching playlist metadata...
-              </span>
+            <Card className="rounded-[18px] bg-card border-border overflow-hidden shadow-sm">
+              <div className="px-4 py-3 border-b border-divider flex items-center justify-between">
+                <div className="h-4 w-24 rounded bg-surface animate-pulse" />
+                <div className="h-7 w-40 rounded-full bg-surface animate-pulse" />
+              </div>
+              <div className="divide-y divide-divider">
+                {Array.from({ length: 8 }).map((_, i) => (
+                  <div key={i} className="flex items-center gap-3.5 px-4 h-[52px]">
+                    <div className="w-[18px] h-[18px] rounded-[5px] bg-surface animate-pulse flex-none" />
+                    <div className="w-6 h-3 rounded bg-surface animate-pulse flex-none" />
+                    <div className="w-16 h-9 rounded-[6px] bg-surface animate-pulse flex-none" />
+                    <div className="h-3.5 rounded bg-surface animate-pulse flex-1 max-w-[60%]" />
+                    <div className="w-10 h-3 rounded bg-surface animate-pulse flex-none ml-auto" />
+                  </div>
+                ))}
+              </div>
             </Card>
           )}
 
@@ -766,6 +777,7 @@ export const YouTubeRoute: React.FC = () => {
 
           {playlistInfo && !isPlaylistLoading && (
             <PlaylistView
+              key={playlistInfo.id}
               playlistInfo={playlistInfo}
               playlistUrl={playlistUrl}
               defaultSaveFolder={saveFolder}

@@ -42,6 +42,7 @@ export interface HistoryRecord {
   isFullVideo: boolean;
   startSec?: number;
   endSec?: number;
+  fileExists?: boolean;
 }
 
 export interface IElectronAPI {
@@ -84,6 +85,7 @@ export interface IElectronAPI {
   getHistory: () => Promise<HistoryRecord[]>;
   clearHistory: () => Promise<void>;
   removeHistoryItem: (id: string) => Promise<void>;
+  removeMissingHistory: () => Promise<number>;
   checkHistoryDuplicate: (url: string, format: string, isFullVideo: boolean, startSec?: number, endSec?: number) => Promise<HistoryRecord | undefined>;
   onHistoryUpdated: (callback: () => void) => () => void;
 
@@ -151,6 +153,7 @@ const api: IElectronAPI = {
   getHistory: () => ipcRenderer.invoke('history:list'),
   clearHistory: () => ipcRenderer.invoke('history:clear'),
   removeHistoryItem: (id) => ipcRenderer.invoke('history:remove', id),
+  removeMissingHistory: () => ipcRenderer.invoke('history:remove-missing'),
   checkHistoryDuplicate: (url, format, isFullVideo, startSec, endSec) =>
     ipcRenderer.invoke('history:check-duplicate', url, format, isFullVideo, startSec, endSec),
   onHistoryUpdated: (callback) => {

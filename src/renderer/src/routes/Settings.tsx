@@ -449,7 +449,7 @@ export const SettingsRoute: React.FC = () => {
                       </button>
                       <div>
                         <div className="text-[13px] font-medium text-foreground leading-snug">
-                          Update automatically on startup
+                          Check for updates on startup
                         </div>
                         <div className="text-[11.5px] text-foreground-muted leading-tight mt-0.5">
                           The app checks each time it starts
@@ -542,8 +542,8 @@ export const SettingsRoute: React.FC = () => {
                           <span>{status === 'installing' ? 'Installing' : 'Updating'}</span>
                         </div>
                       ) : status === 'available' ? (
-                        <div className="h-6 px-2.5 rounded-full bg-[#2B2212] flex items-center gap-1.5 text-[12px] font-medium text-[#D7A344] whitespace-nowrap shrink-0">
-                          <span className="w-1.5 h-1.5 rounded-full bg-[#D7A344]" />
+                        <div className="h-6 px-2.5 rounded-full bg-status-warningTint flex items-center gap-1.5 text-[12px] font-medium text-status-warning whitespace-nowrap shrink-0">
+                          <span className="w-1.5 h-1.5 rounded-full bg-status-warning" />
                           <span>Update available</span>
                         </div>
                       ) : status === 'checking' ? (
@@ -571,7 +571,7 @@ export const SettingsRoute: React.FC = () => {
                     {/* Middle State */}
                     {status === 'downloading' || status === 'installing' ? (
                       <div className="mt-4">
-                        <div className="w-full h-1 bg-[#232733] rounded-full overflow-hidden mb-2">
+                        <div className="w-full h-1 bg-track rounded-full overflow-hidden mb-2">
                           <div
                             className="h-full bg-accent rounded-full transition-all duration-300"
                             style={{ width: `${progress}%` }}
@@ -601,7 +601,7 @@ export const SettingsRoute: React.FC = () => {
                       </div>
                     ) : (
                       <div className="mt-5 flex items-center gap-2 text-[13px] font-medium text-foreground">
-                        <CheckIcon size={16} className="text-[#34D399]" strokeWidth={2.4} />
+                        <CheckIcon size={16} className="text-status-success" strokeWidth={2.4} />
                         <span>You're on the latest version.</span>
                       </div>
                     )}
@@ -620,7 +620,7 @@ export const SettingsRoute: React.FC = () => {
                           window.api?.patchSettings?.({ updates: { ytdlp: { autoUpdate: next } } });
                         }}
                         className={`w-11 h-[26px] rounded-full transition-colors relative cursor-pointer focus:outline-none shrink-0 ${
-                          ytdlpAutoUpdate ? 'bg-accent' : 'bg-[#2A2E3B]'
+                          ytdlpAutoUpdate ? 'bg-accent' : 'bg-track'
                         }`}
                       >
                         <span
@@ -631,7 +631,7 @@ export const SettingsRoute: React.FC = () => {
                       </button>
                       <div>
                         <div className="text-[13px] font-medium text-foreground leading-snug">
-                          Update automatically on startup
+                          Check for updates on startup
                         </div>
                         <div className="text-[11.5px] text-foreground-muted leading-tight mt-0.5">
                           Recommended, YouTube changes often
@@ -644,7 +644,7 @@ export const SettingsRoute: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => handleCancelToolUpdate('ytdlp')}
-                        className="w-full h-11 rounded-[12px] border border-[#2A2E3B] bg-[#1B1E27] text-foreground text-sm font-medium flex items-center justify-center hover:bg-[#222632] active:scale-98 transition-all cursor-pointer"
+                        className="w-full h-11 rounded-[12px] border border-border-strong bg-surface text-foreground text-sm font-medium flex items-center justify-center hover:bg-surface-hover active:scale-98 transition-all cursor-pointer"
                       >
                         Cancel update
                       </button>
@@ -652,7 +652,7 @@ export const SettingsRoute: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => handleUpdateTool('ytdlp')}
-                        className="w-full h-11 rounded-[12px] bg-accent text-[#1A0805] text-sm font-semibold flex items-center justify-center gap-2 hover:brightness-105 active:scale-98 transition-all shadow-sm cursor-pointer"
+                        className="w-full h-11 rounded-[12px] bg-accent text-onAccent text-sm font-semibold flex items-center justify-center gap-2 hover:brightness-105 active:scale-98 transition-all shadow-sm cursor-pointer"
                       >
                         <DownloadIcon size={17} strokeWidth={2.4} />
                         <span>Update now</span>
@@ -662,7 +662,7 @@ export const SettingsRoute: React.FC = () => {
                         type="button"
                         onClick={() => handleCheckTool('ytdlp')}
                         disabled={status === 'checking'}
-                        className="w-full h-11 rounded-[12px] border border-[#2A2E3B] bg-[#1B1E27] text-foreground text-sm font-medium flex items-center justify-center gap-2 hover:bg-[#222632] active:scale-98 transition-all cursor-pointer disabled:opacity-50"
+                        className="w-full h-11 rounded-[12px] border border-border-strong bg-surface text-foreground text-sm font-medium flex items-center justify-center gap-2 hover:bg-surface-hover active:scale-98 transition-all cursor-pointer disabled:opacity-50"
                       >
                         <RefreshCwIcon size={15} className={status === 'checking' ? 'animate-spin' : ''} />
                         <span>Check for updates</span>
@@ -709,8 +709,8 @@ export const SettingsRoute: React.FC = () => {
                           <span>{status === 'installing' ? 'Installing' : 'Updating'}</span>
                         </div>
                       ) : status === 'available' ? (
-                        <div className="h-6 px-2.5 rounded-full bg-[#2B2212] flex items-center gap-1.5 text-[12px] font-medium text-[#D7A344] whitespace-nowrap shrink-0">
-                          <span className="w-1.5 h-1.5 rounded-full bg-[#D7A344]" />
+                        <div className="h-6 px-2.5 rounded-full bg-status-warningTint flex items-center gap-1.5 text-[12px] font-medium text-status-warning whitespace-nowrap shrink-0">
+                          <span className="w-1.5 h-1.5 rounded-full bg-status-warning" />
                           <span>Update available</span>
                         </div>
                       ) : status === 'checking' ? (
@@ -738,7 +738,7 @@ export const SettingsRoute: React.FC = () => {
                     {/* Middle State */}
                     {status === 'downloading' || status === 'installing' ? (
                       <div className="mt-4">
-                        <div className="w-full h-1 bg-[#232733] rounded-full overflow-hidden mb-2">
+                        <div className="w-full h-1 bg-track rounded-full overflow-hidden mb-2">
                           <div
                             className="h-full bg-accent rounded-full transition-all duration-300"
                             style={{ width: `${progress}%` }}
@@ -776,7 +776,7 @@ export const SettingsRoute: React.FC = () => {
                       </div>
                     ) : (
                       <div className="mt-5 flex items-center gap-2 text-[13px] font-medium text-foreground">
-                        <CheckIcon size={16} className="text-[#34D399]" strokeWidth={2.4} />
+                        <CheckIcon size={16} className="text-status-success" strokeWidth={2.4} />
                         <span>You're on the latest version.</span>
                       </div>
                     )}
@@ -795,7 +795,7 @@ export const SettingsRoute: React.FC = () => {
                           window.api?.patchSettings?.({ updates: { ffmpeg: { autoUpdate: next } } });
                         }}
                         className={`w-11 h-[26px] rounded-full transition-colors relative cursor-pointer focus:outline-none shrink-0 ${
-                          ffmpegAutoUpdate ? 'bg-accent' : 'bg-[#2A2E3B]'
+                          ffmpegAutoUpdate ? 'bg-accent' : 'bg-track'
                         }`}
                       >
                         <span
@@ -806,7 +806,7 @@ export const SettingsRoute: React.FC = () => {
                       </button>
                       <div>
                         <div className="text-[13px] font-medium text-foreground leading-snug">
-                          Update automatically on startup
+                          Check for updates on startup
                         </div>
                         <div className="text-[11.5px] text-foreground-muted leading-tight mt-0.5">
                           The app checks each time it starts
@@ -819,7 +819,7 @@ export const SettingsRoute: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => handleCancelToolUpdate('ffmpeg')}
-                        className="w-full h-11 rounded-[12px] border border-[#2A2E3B] bg-[#1B1E27] text-foreground text-sm font-medium flex items-center justify-center hover:bg-[#222632] active:scale-98 transition-all cursor-pointer"
+                        className="w-full h-11 rounded-[12px] border border-border-strong bg-surface text-foreground text-sm font-medium flex items-center justify-center hover:bg-surface-hover active:scale-98 transition-all cursor-pointer"
                       >
                         Cancel update
                       </button>
@@ -827,7 +827,7 @@ export const SettingsRoute: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => handleUpdateTool('ffmpeg')}
-                        className="w-full h-11 rounded-[12px] bg-accent text-[#1A0805] text-sm font-semibold flex items-center justify-center gap-2 hover:brightness-105 active:scale-98 transition-all shadow-sm cursor-pointer"
+                        className="w-full h-11 rounded-[12px] bg-accent text-onAccent text-sm font-semibold flex items-center justify-center gap-2 hover:brightness-105 active:scale-98 transition-all shadow-sm cursor-pointer"
                       >
                         <DownloadIcon size={17} strokeWidth={2.4} />
                         <span>Update now</span>
@@ -837,7 +837,7 @@ export const SettingsRoute: React.FC = () => {
                         type="button"
                         onClick={() => handleCheckTool('ffmpeg')}
                         disabled={status === 'checking'}
-                        className="w-full h-11 rounded-[12px] border border-[#2A2E3B] bg-[#1B1E27] text-foreground text-sm font-medium flex items-center justify-center gap-2 hover:bg-[#222632] active:scale-98 transition-all cursor-pointer disabled:opacity-50"
+                        className="w-full h-11 rounded-[12px] border border-border-strong bg-surface text-foreground text-sm font-medium flex items-center justify-center gap-2 hover:bg-surface-hover active:scale-98 transition-all cursor-pointer disabled:opacity-50"
                       >
                         <RefreshCwIcon size={15} className={status === 'checking' ? 'animate-spin' : ''} />
                         <span>Check for updates</span>

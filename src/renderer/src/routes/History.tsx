@@ -41,6 +41,7 @@ export interface HistoryRecord {
   groupTitle?: string;
   indexInGroup?: number;
   totalInGroup?: number;
+  fileExists?: boolean;
 }
 
 interface HistoryGroup {
@@ -172,6 +173,23 @@ export const HistoryRoute: React.FC = () => {
     }
   };
 
+  const handleRemoveMissing = async () => {
+    try {
+      if (window.api?.removeMissingHistory) {
+        const removed = await window.api.removeMissingHistory();
+        await loadHistory();
+        showToast(
+          removed > 0
+            ? `Removed ${removed} missing ${removed === 1 ? 'record' : 'records'} from history`
+            : 'No missing files found',
+          'info'
+        );
+      }
+    } catch {
+      showToast('Failed to remove missing items', 'error');
+    }
+  };
+
   const handleRemoveGroup = async (ids: string[]) => {
     try {
       for (const id of ids) {
@@ -251,12 +269,15 @@ export const HistoryRoute: React.FC = () => {
       }
     }
 
+    const missingCount = historyItems.filter((i) => i.fileExists === false).length;
+
     return {
       totalDownloads: historyItems.length,
       playlistCount: playlistIds.size,
       totalSizeFormatted: totalBytes > 0 ? formatBytes(totalBytes) : '0 MB',
       latestFormatted: latestTimestamp > 0 ? formatDate(latestTimestamp) : '—',
-      platformCounts
+      platformCounts,
+      missingCount
     };
   }, [historyItems]);
 
@@ -367,13 +388,34 @@ export const HistoryRoute: React.FC = () => {
               <span className="px-3 py-0.5 rounded-full bg-surface border border-border text-foreground-subtle text-xs font-semibold select-none tabular-nums">
                 {summaryStats.totalDownloads} {summaryStats.totalDownloads === 1 ? 'download' : 'downloads'}
               </span>
+              {summaryStats.missingCount > 0 && (
+                <span
+                  data-testid="history-missing-badge"
+                  className="px-2.5 py-0.5 rounded-full bg-status-dangerTint border border-status-danger/30 text-status-danger text-xs font-semibold select-none tabular-nums"
+                >
+                  {summaryStats.missingCount} missing
+                </span>
+              )}
             </div>
             <p className="text-foreground-muted text-xs">
               Review completed clips and playlists, check file sizes, and jump directly to files on disk.
             </p>
           </div>
 
-          <div className="flex items-center gap-2 flex-none">
+          <div className="flex items-center flex-wrap gap-2 flex-none">
+            {summaryStats.missingCount > 0 && (
+              <Button
+                variant="secondary"
+                size="md"
+                data-testid="history-remove-missing-btn"
+                onClick={handleRemoveMissing}
+                className="flex items-center gap-1.5 border-status-danger/35 bg-status-dangerTint text-status-danger hover:brightness-105 whitespace-nowrap"
+                title="Remove entries whose files were deleted or moved from disk"
+              >
+                <TrashIcon size={14} />
+                <span>Remove missing ({summaryStats.missingCount})</span>
+              </Button>
+            )}
             <Button
               variant="secondary"
               size="md"
@@ -547,6 +589,7 @@ export const HistoryRoute: React.FC = () => {
             {groupedEntries.map((entry, entryIdx) => {
               if (entry.type === 'single') {
                 const item = entry.record;
+                const isMissing = item.fileExists === false;
                 const pStyle = PLATFORM_STYLES[item.platform] || PLATFORM_STYLES.youtube;
                 const PIcon = pStyle.icon;
 
@@ -603,6 +646,14 @@ export const HistoryRoute: React.FC = () => {
                             <span className="text-xs text-foreground-muted font-mono tabular-nums whitespace-nowrap ml-0.5">
                               {formatBytes(item.fileSizeBytes)}
                             </span>
+                            {isMissing && (
+                              <span
+                                data-testid={`history-missing-pill-${item.id}`}
+                                className="px-2 py-0.5 rounded-full bg-status-dangerTint text-status-danger text-[11px] font-semibold border border-status-danger/30 whitespace-nowrap"
+                              >
+                                Missing on disk
+                              </span>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -610,10 +661,12 @@ export const HistoryRoute: React.FC = () => {
                       {/* Path & Action Bar */}
                       <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 px-3 py-2 rounded-[12px] bg-inset border border-border-subtle">
                         <div className="flex items-center gap-2 min-w-0 flex-1">
-                          <FolderIcon size={13} className="text-foreground-subtle flex-none" />
+                          <FolderIcon size={13} className={`${isMissing ? 'text-status-danger/80' : 'text-foreground-subtle'} flex-none`} />
                           <span
-                            className="text-[11.5px] font-mono text-foreground-muted truncate min-w-0"
-                            title={item.filePath}
+                            className={`text-[11.5px] font-mono truncate min-w-0 ${
+                              isMissing ? 'text-status-danger/85 line-through opacity-85' : 'text-foreground-muted'
+                            }`}
+                            title={isMissing ? `File missing: ${item.filePath}` : item.filePath}
                           >
                             {formatFileNamePreview(item.filePath)}
                           </span>
@@ -644,8 +697,10 @@ export const HistoryRoute: React.FC = () => {
                           <Button
                             variant="secondary"
                             size="sm"
+                            disabled={isMissing}
+                            title={isMissing ? 'File was moved or deleted from disk' : 'Show in folder'}
                             onClick={() => handleShowInFolder(item.filePath)}
-                            className="h-8 px-2.5 flex items-center gap-1.5 whitespace-nowrap text-xs"
+                            className="h-8 px-2.5 flex items-center gap-1.5 whitespace-nowrap text-xs disabled:opacity-40"
                           >
                             <FolderIcon size={12} />
                             <span>Show in folder</span>
@@ -653,8 +708,10 @@ export const HistoryRoute: React.FC = () => {
                           <Button
                             variant="primary"
                             size="sm"
+                            disabled={isMissing}
+                            title={isMissing ? 'File was moved or deleted from disk' : 'Play file'}
                             onClick={() => handleOpenFile(item.filePath)}
-                            className="h-8 px-3 flex items-center gap-1.5 whitespace-nowrap text-xs"
+                            className="h-8 px-3 flex items-center gap-1.5 whitespace-nowrap text-xs disabled:opacity-40"
                           >
                             <PlayIcon size={12} />
                             <span>Play file</span>
@@ -681,6 +738,7 @@ export const HistoryRoute: React.FC = () => {
               const PIcon = pStyle.icon;
               const isCollapsed = Boolean(collapsedGroups[group.groupId]);
               const childIds = group.items.map((i) => i.id);
+              const groupMissingCount = group.items.filter((i) => i.fileExists === false).length;
 
               return (
                 <motion.div
@@ -758,6 +816,11 @@ export const HistoryRoute: React.FC = () => {
                             <CheckIcon size={11} strokeWidth={2.8} />
                             <span>Finished</span>
                           </span>
+                          {groupMissingCount > 0 && (
+                            <span className="px-2 py-0.5 rounded-full bg-status-dangerTint text-status-danger text-[11px] font-semibold border border-status-danger/30 whitespace-nowrap tabular-nums">
+                              {groupMissingCount} missing
+                            </span>
+                          )}
                         </div>
 
                         <div className="flex items-center flex-wrap gap-1.5 text-xs text-foreground-muted mt-0.5">
@@ -828,6 +891,7 @@ export const HistoryRoute: React.FC = () => {
                         <div className="p-4 sm:p-5 pt-3.5 flex flex-col gap-2.5">
                           <div className="rounded-[14px] bg-inset border border-border-subtle overflow-hidden">
                             {group.items.map((item, idx) => {
+                              const isMissing = item.fileExists === false;
                               const indexStr = (item.indexInGroup !== undefined ? item.indexInGroup + 1 : idx + 1)
                                 .toString()
                                 .padStart(2, '0');
@@ -837,27 +901,47 @@ export const HistoryRoute: React.FC = () => {
                                   key={item.id}
                                   className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs border-b border-divider last:border-b-0 hover:bg-surface/65 transition-colors group/row"
                                 >
-                                  {/* Left: Index, Check & Title */}
+                                  {/* Left: Index, Check/Missing & Title */}
                                   <div className="flex items-center gap-3 min-w-0 flex-1">
                                     <span className="font-mono text-foreground-subtle w-5 flex-none text-right text-[11px] tabular-nums">
                                       {indexStr}
                                     </span>
-                                    <span className="text-status-success flex-none">
-                                      <CheckIcon size={13} strokeWidth={2.6} />
-                                    </span>
-                                    <span className="font-medium text-foreground truncate min-w-0" title={item.title}>
+                                    {isMissing ? (
+                                      <span
+                                        className="w-3.5 h-3.5 rounded-full bg-status-dangerTint text-status-danger text-[9px] font-bold flex items-center justify-center flex-none"
+                                        title="File missing on disk"
+                                      >
+                                        !
+                                      </span>
+                                    ) : (
+                                      <span className="text-status-success flex-none">
+                                        <CheckIcon size={13} strokeWidth={2.6} />
+                                      </span>
+                                    )}
+                                    <span
+                                      className={`font-medium truncate min-w-0 ${
+                                        isMissing ? 'text-foreground-muted line-through' : 'text-foreground'
+                                      }`}
+                                      title={isMissing ? `${item.title} (missing on disk)` : item.title}
+                                    >
                                       {item.title}
                                     </span>
                                   </div>
 
-                                  {/* Right: File Size, Done Pill, and Actions */}
+                                  {/* Right: File Size, Done/Missing Pill, and Actions */}
                                   <div className="flex items-center gap-2 sm:gap-2.5 flex-none">
                                     <span className="font-mono text-foreground-muted text-[11px] tabular-nums whitespace-nowrap">
                                       {formatBytes(item.fileSizeBytes)}
                                     </span>
-                                    <span className="hidden sm:inline text-status-success font-semibold text-[11px] whitespace-nowrap">
-                                      Done
-                                    </span>
+                                    {isMissing ? (
+                                      <span className="hidden sm:inline text-status-danger font-semibold text-[11px] whitespace-nowrap">
+                                        Missing
+                                      </span>
+                                    ) : (
+                                      <span className="hidden sm:inline text-status-success font-semibold text-[11px] whitespace-nowrap">
+                                        Done
+                                      </span>
+                                    )}
                                     <button
                                       type="button"
                                       data-testid={`history-copy-link-${item.id}`}
@@ -881,19 +965,21 @@ export const HistoryRoute: React.FC = () => {
                                     </button>
                                     <button
                                       type="button"
+                                      disabled={isMissing}
                                       onClick={() => handleShowInFolder(item.filePath)}
                                       aria-label="Show in folder"
-                                      title="Show in folder"
-                                      className="w-7 h-7 rounded-[8px] flex items-center justify-center text-foreground-muted hover:text-foreground hover:bg-surface transition-colors cursor-pointer"
+                                      title={isMissing ? 'File was moved or deleted from disk' : 'Show in folder'}
+                                      className="w-7 h-7 rounded-[8px] flex items-center justify-center text-foreground-muted hover:text-foreground hover:bg-surface transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
                                     >
                                       <FolderIcon size={13} />
                                     </button>
                                     <button
                                       type="button"
+                                      disabled={isMissing}
                                       onClick={() => handleOpenFile(item.filePath)}
                                       aria-label="Play file"
-                                      title="Play file"
-                                      className="w-7 h-7 rounded-[8px] flex items-center justify-center text-foreground-muted hover:text-accent hover:bg-accent-tint transition-colors cursor-pointer"
+                                      title={isMissing ? 'File was moved or deleted from disk' : 'Play file'}
+                                      className="w-7 h-7 rounded-[8px] flex items-center justify-center text-foreground-muted hover:text-accent hover:bg-accent-tint transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
                                     >
                                       <PlayIcon size={13} />
                                     </button>
@@ -902,7 +988,9 @@ export const HistoryRoute: React.FC = () => {
                                       onClick={() => handleRemoveItem(item.id)}
                                       aria-label="Remove item"
                                       title="Remove item"
-                                      className="w-7 h-7 rounded-[8px] flex items-center justify-center text-foreground-muted hover:text-status-danger hover:bg-status-dangerTint transition-all opacity-0 group-hover/row:opacity-100 focus:opacity-100 cursor-pointer"
+                                      className={`w-7 h-7 rounded-[8px] flex items-center justify-center text-foreground-muted hover:text-status-danger hover:bg-status-dangerTint transition-all cursor-pointer ${
+                                        isMissing ? 'opacity-100' : 'opacity-0 group-hover/row:opacity-100 focus:opacity-100'
+                                      }`}
                                     >
                                       <TrashIcon size={12} />
                                     </button>

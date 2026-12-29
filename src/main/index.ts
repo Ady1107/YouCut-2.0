@@ -309,6 +309,15 @@ function createWindow(): void {
   });
 }
 
+function broadcastHistoryUpdated() {
+  const windows = BrowserWindow?.getAllWindows?.() || [];
+  for (const win of windows) {
+    if (!win.isDestroyed()) {
+      win.webContents.send('history:updated');
+    }
+  }
+}
+
 // IPC Handlers - registered exactly once
 if (ipcMain?.handle) {
 ipcMain.handle('app:version', () => app?.getVersion ? app.getVersion() : '2.0.0');
@@ -363,9 +372,14 @@ ipcMain.handle('playlist:detect', (_event, url: string) => detectPlaylistUrl(url
 ipcMain.handle('playlist:fetch', (_event, url: string) => fetchPlaylistInfo(url));
 
 // History IPC Handlers
-ipcMain.handle('history:list', () => historyStore.getAll());
+ipcMain.handle('history:list', () => historyStore.getAllWithExistence());
 ipcMain.handle('history:clear', () => historyStore.clear());
 ipcMain.handle('history:remove', (_event, id: string) => historyStore.remove(id));
+ipcMain.handle('history:remove-missing', () => {
+  const removed = historyStore.removeMissing();
+  if (removed > 0) broadcastHistoryUpdated();
+  return removed;
+});
 ipcMain.handle('history:check-duplicate', (_event, url: string, format: string, isFullVideo: boolean, startSec?: number, endSec?: number) => {
   return historyStore.findDuplicate(url, format, isFullVideo, startSec, endSec);
 });
@@ -376,6 +390,8 @@ ipcMain.handle('shell:open-folder', (_event, filePath: string) => {
     shell.showItemInFolder(filePath);
     return true;
   }
+  historyStore.checkForExistenceChanges();
+  broadcastHistoryUpdated();
   return false;
 });
 ipcMain.handle('shell:open-file', async (_event, filePath: string) => {
@@ -383,6 +399,8 @@ ipcMain.handle('shell:open-file', async (_event, filePath: string) => {
     await shell.openPath(filePath);
     return true;
   }
+  historyStore.checkForExistenceChanges();
+  broadcastHistoryUpdated();
   return false;
 });
 ipcMain.handle('shell:open-notices', async () => {
@@ -847,6 +865,13 @@ app.whenReady().then(() => {
 
   createWindow();
 
+  // Watch History download folders in real time for deleted/moved/restored files
+  if (!process.env.VITEST) {
+    historyStore.startWatching(() => {
+      broadcastHistoryUpdated();
+    });
+  }
+
   // Check GitHub for updates after startup when enabled in Settings
   if (!process.env.VITEST && process.env.PLAYWRIGHT_TEST !== '1') {
     setTimeout(() => {
@@ -871,11 +896,13 @@ app.whenReady().then(() => {
 
 if (app?.on) {
 app.on('before-quit', () => {
+  historyStore.stopWatching();
   cleanupAllProcesses();
   stopRendererServer();
 });
 
 app.on('window-all-closed', () => {
+  historyStore.stopWatching();
   cleanupAllProcesses();
   stopRendererServer();
   if (process.platform !== 'darwin') {

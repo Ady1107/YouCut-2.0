@@ -72,6 +72,71 @@ describe('History Store Playlist & Shorts Grouping', () => {
     fs.rmSync(tmpHome, { recursive: true, force: true });
     delete process.env.YOUCUT_HOME;
   });
+
+  it('computes fileExists live, detects disk deletion/restoration in real time, and removes missing records', () => {
+    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'youcut-history-missing-'));
+    process.env.YOUCUT_HOME = tmpHome;
+    try {
+      const existingFile = path.join(tmpHome, 'kept.mp4');
+      const deletedFile = path.join(tmpHome, 'gone.mp4');
+      fs.writeFileSync(existingFile, 'video-a');
+      fs.writeFileSync(deletedFile, 'video-b');
+
+      historyStore.add({
+        id: 'keep-1',
+        title: 'Kept Video',
+        url: 'https://example.com/1',
+        platform: 'youtube',
+        format: 'MP4',
+        quality: '1080p',
+        durationFormatted: '0m 10s',
+        durationSeconds: 10,
+        filePath: existingFile,
+        fileSizeBytes: 7,
+        downloadedAt: Date.now(),
+        isFullVideo: true
+      });
+      historyStore.add({
+        id: 'gone-1',
+        title: 'Deleted Video',
+        url: 'https://example.com/2',
+        platform: 'instagram',
+        format: 'MP4',
+        quality: '720p',
+        durationFormatted: '0m 15s',
+        durationSeconds: 15,
+        filePath: deletedFile,
+        fileSizeBytes: 7,
+        downloadedAt: Date.now(),
+        isFullVideo: true
+      });
+
+      const before = historyStore.getAllWithExistence();
+      expect(before.find((r) => r.id === 'keep-1')?.fileExists).toBe(true);
+      expect(before.find((r) => r.id === 'gone-1')?.fileExists).toBe(true);
+      expect(historyStore.checkForExistenceChanges()).toBe(false);
+
+      // Simulate deleting file from disk
+      fs.unlinkSync(deletedFile);
+      expect(historyStore.checkForExistenceChanges()).toBe(true);
+      const afterDelete = historyStore.getAllWithExistence();
+      expect(afterDelete.find((r) => r.id === 'gone-1')?.fileExists).toBe(false);
+
+      // Ensure fileExists is NOT persisted to history.json
+      const rawJson = JSON.parse(fs.readFileSync(path.join(tmpHome, 'history.json'), 'utf-8'));
+      expect('fileExists' in rawJson[0]).toBe(false);
+
+      // Remove missing records cleanly
+      expect(historyStore.removeMissing()).toBe(1);
+      const afterClean = historyStore.getAllWithExistence();
+      expect(afterClean.length).toBe(1);
+      expect(afterClean[0].id).toBe('keep-1');
+    } finally {
+      historyStore.stopWatching();
+      fs.rmSync(tmpHome, { recursive: true, force: true });
+      delete process.env.YOUCUT_HOME;
+    }
+  });
 });
 
 describe('Updates Manager Real State Inspection', () => {

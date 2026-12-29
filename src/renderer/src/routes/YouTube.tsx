@@ -45,7 +45,7 @@ export interface FetchedVideo {
 }
 
 export const YouTubeRoute: React.FC = () => {
-  const { params, navigate, setStatus, showToast } = useNavigation();
+  const { currentRoute, params, navigate, setStatus, showToast } = useNavigation();
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const timelineTrackRef = useRef<HTMLDivElement>(null);
   const isSelectionPlayingRef = useRef(false);
@@ -98,6 +98,15 @@ export const YouTubeRoute: React.FC = () => {
   const endSec = isNaN(parsedEnd) ? totalDuration : parsedEnd;
   const clipDuration = endSec - startSec;
   const isRangeValid = isFullVideo || (clipDuration >= 1 && startSec >= 0 && endSec <= totalDuration);
+
+  // Auto-pause video when switching away from the YouTube route or to the Playlist sub-tab
+  useEffect(() => {
+    if (currentRoute !== 'youtube' || activeSubTab !== 'video') {
+      isSelectionPlayingRef.current = false;
+      setIsPlaying(false);
+      sendPlayerCommand('pauseVideo');
+    }
+  }, [currentRoute, activeSubTab]);
   const [duplicateRecord, setDuplicateRecord] = useState<any | null>(null);
 
   useEffect(() => {

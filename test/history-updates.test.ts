@@ -311,5 +311,13 @@ describe('Updates Manager Real State Inspection', () => {
     expect(devScript).not.toContain('Waiting for PID');
     expect(devScript).toContain('no parent wait');
     expect(devScript).toContain('exit $exitCode');
+
+    expect(script).toContain('Where-Object { $_.Path -eq $appExe }');
+    const launchCmd = updatesManager.buildDetachedPsLaunchCommand(
+      "C:\\Users\\User's Dir\\Temp\\apply-update.ps1"
+    );
+    expect(launchCmd).toContain('Start-Process -FilePath');
+    expect(launchCmd).toContain("User''s Dir");
+    expect(launchCmd).toContain('-WindowStyle Hidden');
   });
 });

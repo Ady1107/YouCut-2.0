@@ -333,6 +333,11 @@ class UpdatesManager {
     }
   }
 
+  public buildDetachedPsLaunchCommand(scriptPath: string): string {
+    const esc = (p: string) => p.replace(/'/g, "''");
+    return `Start-Process -FilePath 'powershell.exe' -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + '${esc(scriptPath)}' + '"') -WindowStyle Hidden`;
+  }
+
   public buildSelfUpdateScript(
     parentPid: number,
     installerPath: string,
@@ -346,7 +351,9 @@ class UpdatesManager {
       `$installer = '${esc(installerPath)}'`,
       `$appExe = '${esc(relaunchExePath)}'`,
       `$log = '${esc(logPath)}'`,
-      '$exitCode = 1'
+      '$exitCode = 1',
+      '$logDir = Split-Path -Parent $log',
+      'if ($logDir -and -not (Test-Path -LiteralPath $logDir)) { New-Item -ItemType Directory -Force -Path $logDir | Out-Null }'
     ];
     if (parentPid > 0) {
       lines.push(
@@ -355,7 +362,12 @@ class UpdatesManager {
         "  if (-not (Get-Process -Id $parentPid -ErrorAction SilentlyContinue)) { break }",
         "  Start-Sleep -Milliseconds 500",
         "}",
-        "Start-Sleep -Milliseconds 600"
+        "for ($i = 0; $i -lt 30; $i++) {",
+        "  $procs = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $appExe })",
+        "  if ($procs.Count -eq 0) { break }",
+        "  Start-Sleep -Milliseconds 500",
+        "}",
+        "Start-Sleep -Milliseconds 800"
       );
     } else {
       lines.push(
@@ -364,6 +376,7 @@ class UpdatesManager {
     }
     lines.push(
       "try {",
+      "  Add-Content -Path $log -Value \"[$(Get-Date -Format o)] Launching silent installer: $installer\" -Encoding UTF8",
       "  $p = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru",
       "  $exitCode = $p.ExitCode",
       "  Add-Content -Path $log -Value \"[$(Get-Date -Format o)] Installer exit code: $exitCode\" -Encoding UTF8",
@@ -803,19 +816,63 @@ class UpdatesManager {
         fs.writeFileSync(scriptPath, script, 'utf-8');
 
         if (isPackaged) {
+          this.state.tools.youcut.speed = 'Launching installer...';
+          this.broadcastState();
+
+          // IMPORTANT: On Windows, Node's { detached: true, stdio: 'ignore' } with powershell.exe
+          // exits silently without executing the script. Spawning a short-lived non-detached
+          // launcher that calls Start-Process creates a truly independent hidden PowerShell
+          // updater that survives app.quit() reliably, even with spaces/apostrophes in paths.
+          const launchCmd = this.buildDetachedPsLaunchCommand(scriptPath);
+          const launchErr = await new Promise<string | null>((resolveLaunch) => {
+            let stderrText = '';
+            let settled = false;
+            const launcher = spawn(
+              'powershell.exe',
+              [
+                '-NoProfile',
+                '-NonInteractive',
+                '-ExecutionPolicy',
+                'Bypass',
+                '-WindowStyle',
+                'Hidden',
+                '-Command',
+                launchCmd
+              ],
+              { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true }
+            );
+            launcher.stderr?.on('data', (chunk) => {
+              if (stderrText.length < 1500) stderrText += chunk.toString('utf-8');
+            });
+            launcher.on('error', (err) => {
+              if (!settled) {
+                settled = true;
+                resolveLaunch(err.message || 'Failed to launch updater helper');
+              }
+            });
+            launcher.on('close', (code) => {
+              if (!settled) {
+                settled = true;
+                if (code === 0) resolveLaunch(null);
+                else resolveLaunch(stderrText.trim() || `Updater launcher exited with code ${code ?? 'unknown'}`);
+              }
+            });
+          });
+
+          if (launchErr) {
+            this.state.tools.youcut.status = 'error';
+            this.state.tools.youcut.errorMessage = launchErr;
+            this.state.tools.youcut.retryable = true;
+            this.broadcastState();
+            return;
+          }
+
           this.state.tools.youcut.speed = 'Restarting...';
           this.broadcastState();
 
-          const helper = spawn(
-            'powershell.exe',
-            ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', scriptPath],
-            { detached: true, stdio: 'ignore', windowsHide: true }
-          );
-          helper.unref();
-
           setTimeout(() => {
             app.quit();
-          }, 400);
+          }, 600);
         } else {
           this.state.tools.youcut.speed = `Installing ${verTag}...`;
           this.broadcastState();

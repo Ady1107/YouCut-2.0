@@ -46,6 +46,10 @@
   - **Release `v2.4.1` (`feat/windows-installer`) — Settings Signature Footer**:
     - Added subtle, theme-aware `"Made with ❤️ by SHUBH"` footer pill at the bottom of `src/renderer/src/routes/Settings.tsx` (fading hairline divider, Space Grotesk tracked `SHUBH`, reduced-motion-safe hover heart pulse).
     - Built `dist/YouCut-Setup-2.4.1.exe` (`198,365,698` B / `189.18 MB`, SHA-256 `0EA4ABA578FE7D014743D41570161DE9BEF165E81BD654CD3B25D045405E2CCC`, unsigned), `60/60` Vitest tests passing.
+  - **Release `v2.4.2` (`feat/windows-installer`) — Packaged In-App Self-Updater Launcher Fix**:
+    - Diagnosed real `v2.4.0 → v2.4.1` failure: `YouCut-Setup-v2.4.1.exe` (`198,365,698` B) and `apply-update.ps1` were written cleanly, but `update.log` was never created because Node/Electron's `spawn('powershell.exe', ..., { detached: true, stdio: 'ignore', windowsHide: true })` silently exits `0` on Windows without executing the script.
+    - Added `buildDetachedPsLaunchCommand` using a short-lived non-detached launcher running `Start-Process -FilePath 'powershell.exe' -ArgumentList (... -File "...") -WindowStyle Hidden` (verified to survive immediate `process.exit(0)` even with spaces and apostrophes in paths); added `logDir` creation and sibling `YouCut.exe` exit polling before NSIS `/S` runs; guarded `app.quit()` so the app never quits if the launcher errors.
+    - Built `dist/YouCut-Setup-2.4.2.exe` (`198,366,388` B / `189.18 MB`, SHA-256 `13AB7D789F657BF87937C2BE30A58A5EE19E45E1F7AA7E767E2D1D1A2AA9ECE5`, unsigned), `60/60` Vitest tests passing.
   - **YouTube Player Auto-Pause on Tab Switch**:
     - Added a `useEffect` in `src/renderer/src/routes/YouTube.tsx` that immediately clears `isSelectionPlayingRef`, sets `isPlaying(false)`, and sends `pauseVideo` via `postMessage` to the embedded YouTube iframe whenever `currentRoute !== 'youtube'` or `activeSubTab !== 'video'`.
   - **Home Tab Live Recent Downloads & Token Overhaul**:

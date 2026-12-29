@@ -1,4 +1,4 @@
-import { app, BrowserWindow, shell, ipcMain, clipboard, session, dialog } from 'electron';
+import { app, BrowserWindow, shell, ipcMain, clipboard, session, dialog, nativeImage } from 'electron';
 import { join, extname, resolve, sep } from 'path';
 import http from 'http';
 import fs from 'fs';
@@ -191,6 +191,9 @@ function createWindow(): void {
     }
   })();
 
+  const iconPath = getAppIconPath();
+  const appIcon = fs.existsSync(iconPath) ? nativeImage.createFromPath(iconPath) : null;
+
   mainWindow = new BrowserWindow({
     width: isFixture ? 1440 : 1176,
     height: isFixture ? 1100 : 784,
@@ -200,7 +203,7 @@ function createWindow(): void {
     autoHideMenuBar: true,
     backgroundColor: initialTheme === 'light' ? '#F5F6F9' : '#0B0C10',
     title: 'YouCut v2.0',
-    icon: getAppIconPath(),
+    icon: appIcon && !appIcon.isEmpty() ? appIcon : iconPath,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: false,
@@ -208,6 +211,22 @@ function createWindow(): void {
       nodeIntegration: false
     }
   });
+
+  if (appIcon && !appIcon.isEmpty()) {
+    try {
+      mainWindow.setIcon(appIcon);
+    } catch {}
+  }
+
+  if (process.platform === 'win32' && typeof (mainWindow as any).setAppDetails === 'function') {
+    try {
+      (mainWindow as any).setAppDetails({
+        appId: APP_ID,
+        appIconPath: iconPath,
+        appIconIndex: 0
+      });
+    } catch {}
+  }
 
   mainWindow.on('ready-to-show', () => {
     mainWindow?.show();

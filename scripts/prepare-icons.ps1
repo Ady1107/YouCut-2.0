@@ -4,8 +4,8 @@ Add-Type -AssemblyName System.Drawing
 
 $root = Split-Path -Parent $PSScriptRoot
 $iconDir = Join-Path $root 'icon'
-$srcPng = Join-Path $iconDir 'youcut-icon.png'
-$srcIco = Join-Path $iconDir 'youcut-icon.ico'
+$srcPng = Join-Path $iconDir 'YouCut.png'
+$srcIco = Join-Path $iconDir 'YouCut.ico'
 
 if (-not (Test-Path $srcPng)) {
   throw "Source PNG not found: $srcPng"

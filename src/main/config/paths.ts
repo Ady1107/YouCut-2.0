@@ -46,7 +46,7 @@ export function getAppIconPath(): string {
     const root = app?.getAppPath ? app.getAppPath() : process.cwd();
     const buildIco = path.join(root, 'build', 'icon.ico');
     if (fs.existsSync(buildIco)) return buildIco;
-    return path.join(root, 'icon', 'youcut-icon.ico');
+    return path.join(root, 'icon', 'YouCut.ico');
   }
   return path.join(process.resourcesPath || process.cwd(), 'icon.ico');
 }

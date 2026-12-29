@@ -336,7 +336,7 @@ export const SettingsRoute: React.FC = () => {
                         <img
                           src={youcutLogo}
                           alt="YouCut"
-                          className="w-11 h-11 rounded-[12px] shrink-0 shadow-sm select-none"
+                          className="w-11 h-11 object-contain shrink-0 select-none"
                           draggable={false}
                         />
                         <div className="min-w-0">
@@ -1157,7 +1157,7 @@ export const SettingsRoute: React.FC = () => {
               <div className="space-y-0 text-[13px]">
                 <div className="py-2.5 border-b border-divider flex items-center justify-between gap-3">
                   <span className="text-foreground-muted font-medium flex items-center gap-2">
-                    <img src={youcutLogo} alt="" className="w-4 h-4 rounded-[4px] select-none" draggable={false} />
+                    <img src={youcutLogo} alt="" className="w-4 h-4 object-contain select-none" draggable={false} />
                     <span>YouCut</span>
                   </span>
                   <span className="font-semibold text-foreground">

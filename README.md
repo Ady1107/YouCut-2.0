@@ -46,7 +46,7 @@ Download and run the standalone Windows installer — **no Node.js, Python, FFmp
 
 | File | Platform | Size | SHA-256 |
 | :--- | :--- | :---: | :--- |
-| **[YouCut-Setup-2.0.0.exe](https://github.com/Ady1107/YouCut-2.0/releases/download/v2.0.0/YouCut-Setup-2.0.0.exe)** | Windows 10/11 (x64) | `189.01 MB` | `876E26AD81AB770412FA4A4AEE86B9DFBE2D1F607A5AA44419F59716FB724C5B` |
+| **[YouCut-Setup-2.0.0.exe](https://github.com/Ady1107/YouCut-2.0/releases/download/v2.0.0/YouCut-Setup-2.0.0.exe)** | Windows 10/11 (x64) | `189.18 MB` | `34800BEBB894B09BC57A4ADD51427EBE9C283EFEADD67BA5C9D9A3081B89DA4C` |
 
 - **Per-user install** (no administrator rights needed) and lets you choose the install folder.
 - Creates Desktop & Start Menu shortcuts and includes a standard uninstaller.

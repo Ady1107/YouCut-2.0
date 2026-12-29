@@ -102,7 +102,7 @@ export const Sidebar: React.FC = () => {
         <img
           src={youcutLogo}
           alt="YouCut"
-          className="w-9 h-9 rounded-[9px] shadow-md select-none flex-none"
+          className="w-9 h-9 object-contain select-none flex-none"
           draggable={false}
         />
         <div className="font-display font-bold text-xl tracking-tight text-foreground">

@@ -35,7 +35,7 @@ export const FailedCard: React.FC<FailedCardProps> = ({
     <div
       className={`p-3.5 sm:p-4 rounded-[18px] bg-card border border-border-strong shadow-sm hover:border-border-muted transition-all flex flex-col gap-2.5 ${className}`}
     >
-      <div className="flex items-center gap-3.5">
+      <div className="flex flex-wrap sm:flex-nowrap items-center gap-3 min-w-0">
         {/* Red Alert Icon */}
         <div className="w-6 h-6 rounded-full bg-status-dangerTint border border-status-danger/30 flex items-center justify-center text-status-danger flex-none font-bold text-xs">
           !
@@ -80,7 +80,7 @@ export const FailedCard: React.FC<FailedCardProps> = ({
         </div>
 
         {/* Actions (Right) */}
-        <div className="flex items-center gap-2 flex-none">
+        <div className="flex items-center gap-2 flex-none ml-auto">
           {hasStderr && (
             <button
               type="button"

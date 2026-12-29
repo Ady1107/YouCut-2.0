@@ -33,7 +33,7 @@ export const FilterTabs: React.FC<FilterTabsProps> = ({
     <div
       role="tablist"
       aria-label="Filter queue items"
-      className={`inline-flex items-center gap-1 p-1 rounded-[14px] bg-inset border border-border-subtle ${className}`}
+      className={`inline-flex flex-none shrink-0 self-start items-center gap-1 p-1 rounded-[14px] bg-inset border border-border-subtle max-w-full overflow-x-auto ${className}`}
     >
       {tabs.map((tab) => {
         const isSelected = activeTab === tab.id;
@@ -44,7 +44,7 @@ export const FilterTabs: React.FC<FilterTabsProps> = ({
             aria-selected={isSelected}
             tabIndex={isSelected ? 0 : -1}
             onClick={() => onSelect(tab.id)}
-            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-[10px] text-xs font-medium transition-all select-none ${
+            className={`flex items-center gap-2 px-3 sm:px-3.5 py-1.5 rounded-[10px] text-xs font-medium whitespace-nowrap flex-none transition-all select-none ${
               isSelected
                 ? 'bg-card text-foreground shadow-sm font-semibold border border-border-strong'
                 : 'text-foreground-muted hover:text-foreground hover:bg-surface/50 border border-transparent'

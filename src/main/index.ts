@@ -90,8 +90,8 @@ function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: isFixture ? 1440 : 1176,
     height: isFixture ? 1100 : 784,
-    minWidth: 1040,
-    minHeight: 720,
+    minWidth: 960,
+    minHeight: 620,
     show: false,
     autoHideMenuBar: true,
     backgroundColor: '#0B0C10',

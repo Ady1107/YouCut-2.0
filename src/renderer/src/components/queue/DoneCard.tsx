@@ -32,7 +32,7 @@ export const DoneCard: React.FC<DoneCardProps> = ({
 
   return (
     <div
-      className={`p-3.5 sm:p-4 rounded-[18px] bg-card border border-border-strong shadow-sm hover:border-border-muted transition-all flex items-center gap-3.5 ${className}`}
+      className={`p-3.5 sm:p-4 rounded-[18px] bg-card border border-border shadow-sm hover:border-border-strong transition-all flex flex-wrap sm:flex-nowrap items-center gap-3 min-w-0 ${className}`}
     >
       {/* Icon: Warning or Green Check */}
       {isWarning ? (
@@ -92,9 +92,9 @@ export const DoneCard: React.FC<DoneCardProps> = ({
       </div>
 
       {/* Status & Actions (Right) */}
-      <div className="flex items-center gap-3 flex-none">
+      <div className="flex items-center gap-2.5 flex-none ml-auto">
         <span
-          className={`text-xs font-medium ${isWarning ? 'text-status-danger' : 'text-status-success'}`}
+          className={`text-xs font-medium whitespace-nowrap ${isWarning ? 'text-status-danger' : 'text-status-success'}`}
           title={item.warning}
         >
           {isWarning
@@ -107,7 +107,7 @@ export const DoneCard: React.FC<DoneCardProps> = ({
         <button
           type="button"
           onClick={() => onShowInFolder(item.filePath)}
-          className="h-8 px-3 rounded-[8px] bg-surface border border-border text-foreground hover:bg-surface-hover transition-colors flex items-center gap-1.5 text-xs font-medium"
+          className="h-8 px-3 rounded-[8px] bg-surface border border-border text-foreground hover:bg-surface-hover transition-colors flex items-center gap-1.5 text-xs font-medium whitespace-nowrap"
         >
           <FolderIcon size={12} />
           <span>Open folder</span>

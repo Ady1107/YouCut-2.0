@@ -53,8 +53,8 @@ export const Sidebar: React.FC = () => {
         onClick={() => navigate(item.id)}
         className={`w-full flex items-center gap-3 h-11 px-3.5 rounded-[12px] text-sm text-left transition-all select-none ${
           isActive
-            ? 'border border-[#2A2E3B] bg-[#1B1E27] text-foreground font-semibold shadow-sm'
-            : 'border border-transparent bg-transparent text-foreground-muted font-medium hover:text-foreground hover:bg-[#14161D]'
+            ? 'border border-border-strong bg-surface text-foreground font-semibold shadow-sm'
+            : 'border border-transparent bg-transparent text-foreground-muted font-medium hover:text-foreground hover:bg-card'
         }`}
       >
         <Icon
@@ -73,7 +73,7 @@ export const Sidebar: React.FC = () => {
   };
 
   return (
-    <aside className="w-[220px] flex-none box-border p-6 px-4 bg-sidebar border-r border-border-subtle flex flex-col gap-5 select-none h-full">
+    <aside className="w-[195px] xl:w-[216px] flex-none box-border p-5 xl:p-6 px-3.5 xl:px-4 bg-sidebar border-r border-border-subtle flex flex-col gap-5 select-none h-full transition-[width] duration-150">
       {/* Brand Header */}
       <div
         className="flex items-center gap-3 px-2 mb-2 cursor-pointer active:scale-95 transition-transform"

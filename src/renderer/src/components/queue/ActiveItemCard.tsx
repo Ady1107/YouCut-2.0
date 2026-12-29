@@ -58,7 +58,7 @@ export const ActiveItemCard: React.FC<ActiveItemCardProps> = ({
     <div
       className={`p-4 rounded-[18px] bg-card border border-border-strong shadow-sm hover:border-border-muted transition-all flex flex-col gap-3.5 ${className}`}
     >
-      <div className="flex items-center gap-3.5 min-w-0">
+      <div className="flex flex-wrap sm:flex-nowrap items-center gap-3 min-w-0">
         {/* Thumbnail Preview */}
         <div className="relative w-24 sm:w-28 h-14 sm:h-16 rounded-[10px] overflow-hidden bg-surface flex-none border border-border-subtle shadow-sm group">
           {item.thumbnailUrl ? (

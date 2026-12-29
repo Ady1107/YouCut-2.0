@@ -260,7 +260,7 @@ export const SettingsRoute: React.FC = () => {
     setFragments((prev) => {
       const next = Math.max(1, Math.min(32, prev + delta));
       window.api?.patchSettings?.({ downloads: { concurrentFragments: next } });
-      window.api?.setQueueConcurrency?.(next);
+      window.api?.setConcurrentFragments?.(next);
       return next;
     });
   };

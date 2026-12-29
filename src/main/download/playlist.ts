@@ -69,14 +69,16 @@ export async function fetchPlaylistInfo(url: string): Promise<PlaylistInfo> {
   const denoPath = getBinaryPath('deno');
   const settings = settingsManager.getSettings();
   const args = [
+    '-4',
+    '--socket-timeout',
+    '15',
     '--flat-playlist',
     '-J',
-    '--js-runtimes',
-    `deno:${denoPath}`,
-    '--user-agent',
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
     '--no-warnings'
   ];
+  if (fs.existsSync(denoPath)) {
+    args.push('--js-runtimes', `deno:${denoPath}`);
+  }
 
   if (settings.cookies?.file && fs.existsSync(settings.cookies.file)) {
     args.push('--cookies', settings.cookies.file);

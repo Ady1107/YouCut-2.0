@@ -41,11 +41,14 @@ export const ActiveItemCard: React.FC<ActiveItemCardProps> = ({
   const phaseStr = item.phase || (isPaused ? 'Paused' : 'Downloading');
 
   // Show percent ONCE (on the right edge); left side shows phase / size / speed / eta
+  const showPhaseFirst = phaseStr === 'Merging' || phaseStr === 'Validating' || phaseStr === 'Preparing' || phaseStr === 'Downloading audio';
   const leftMetrics = isPaused
     ? sizeText
       ? `Paused · ${sizeText}`
       : 'Paused'
-    : [sizeText || phaseStr, speedStr, etaStr].filter(Boolean).join(' · ');
+    : showPhaseFirst && phaseStr !== 'Downloading audio'
+      ? phaseStr
+      : [phaseStr === 'Downloading audio' ? 'Audio' : '', sizeText || phaseStr, speedStr, etaStr].filter(Boolean).join(' · ');
 
   const clipLabel = item.clip
     ? `Clip ${secondsToMs(item.clip.startSec)} - ${secondsToMs(item.clip.endSec)}`

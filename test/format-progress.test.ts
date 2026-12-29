@@ -7,6 +7,8 @@ import {
   formatRelativeDoneTime
 } from '../src/shared/format';
 import { splitStreamLines, parseFfmpegStatsLine } from '../src/main/download/progressParser';
+import { buildFormatArgs } from '../src/main/download/formatSelector';
+import { classifyErrorFromStderr } from '../src/main/download/errors';
 
 describe('Shared Decimal SI Formatter (Gate 2 Follow-up #3)', () => {
   it('formats bytes and MB in decimal SI (base 1000)', () => {
@@ -72,5 +74,40 @@ describe('FFmpeg \\r-separated Progress Parser (Gate 2 Follow-up #1)', () => {
     expect(parsed!.totalBytes).toBe(25600 * 1024);
     expect(parsed!.etaSec).toBe(0);
     expect(parsed!.phase).toBe('Finalizing');
+  });
+});
+
+describe('HTTPS Orientation-Aware Format Selector & 403 Classification', () => {
+  it('uses res:<H> and proto:https for specific video resolutions (fixes vertical Shorts)', () => {
+    const args = buildFormatArgs('480p', 'mp4', false);
+    expect(args).toContain('-S');
+    const sortArg = args[args.indexOf('-S') + 1];
+    expect(sortArg).toBe('res:480,proto:https,ext:mp4:m4a,vcodec:h264');
+    const fmtArg = args[args.indexOf('-f') + 1];
+    expect(fmtArg).toContain('protocol=https');
+    expect(args).toContain('--merge-output-format');
+    expect(args[args.indexOf('--merge-output-format') + 1]).toBe('mp4');
+  });
+
+  it('prefers direct HTTPS H.264 for Best available (avoids f616 m3u8 Premium HLS)', () => {
+    const args = buildFormatArgs('Best available · 1080p', 'mp4', false);
+    expect(args[args.indexOf('-S') + 1]).toBe('res,proto:https,ext:mp4:m4a,vcodec:h264');
+  });
+
+  it('prefers direct HTTPS audio for audio-only downloads', () => {
+    const args = buildFormatArgs('192 kbps', 'mp3', true);
+    expect(args[args.indexOf('-f') + 1]).toContain('ba[protocol=https]');
+    expect(args[args.indexOf('--audio-format') + 1]).toBe('mp3');
+    expect(args[args.indexOf('--audio-quality') + 1]).toBe('192K');
+  });
+
+  it('does not freeze whole queue on single-video HTTP 403, only on HTTP 429', () => {
+    const err403 = classifyErrorFromStderr('ERROR: unable to download video data: HTTP Error 403: Forbidden', 1);
+    expect(err403.type).toBe('403');
+    expect(err403.isRateLimit).toBe(false);
+
+    const err429 = classifyErrorFromStderr('ERROR: [youtube] HTTP Error 429: Too Many Requests', 1);
+    expect(err429.type).toBe('429');
+    expect(err429.isRateLimit).toBe(true);
   });
 });

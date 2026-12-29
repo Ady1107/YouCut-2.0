@@ -190,6 +190,7 @@ ipcMain.handle('queue:resume-all', () => queueManager.resumeAll());
 ipcMain.handle('queue:resume-cooldown', () => queueManager.resumeCooldown());
 ipcMain.handle('queue:clear-completed', () => queueManager.clearCompleted());
 ipcMain.handle('queue:set-concurrency', (_event, n: number) => queueManager.setMaxConcurrency(n));
+ipcMain.handle('queue:set-concurrent-fragments', (_event, n: number) => queueManager.setConcurrentFragments(n));
 
 // Playlist IPC Handlers
 ipcMain.handle('playlist:detect', (_event, url: string) => detectPlaylistUrl(url));
@@ -397,14 +398,16 @@ ipcMain.handle('youtube:fetch-info', async (_event, rawUrl: string) => {
     const denoPath = getBinaryPath('deno');
     const settings = settingsManager.getSettings();
     const args = [
+      '-4',
+      '--socket-timeout',
+      '15',
       '--dump-json',
       '--no-playlist',
-      '--js-runtimes',
-      `deno:${denoPath}`,
-      '--user-agent',
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
       '--no-warnings'
     ];
+    if (fs.existsSync(denoPath)) {
+      args.push('--js-runtimes', `deno:${denoPath}`);
+    }
 
     if (settings.cookies?.file && fs.existsSync(settings.cookies.file)) {
       args.push('--cookies', settings.cookies.file);

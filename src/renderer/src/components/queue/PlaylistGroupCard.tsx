@@ -482,8 +482,8 @@ export const PlaylistGroupCard: React.FC<PlaylistGroupCardProps> = ({
                     {isDone && (
                       <div className="flex items-center gap-2">
                         {sizeMb && <span className="text-foreground-muted text-[11px]">{sizeMb}</span>}
-                        <span className="text-status-success font-semibold text-[11px]">
-                          Done
+                        <span className="text-status-success font-semibold text-[11px]" title={child.phase}>
+                          {child.phase?.startsWith('Skipped') ? 'Skipped' : 'Done'}
                         </span>
                         {child.filePath && (
                           <button

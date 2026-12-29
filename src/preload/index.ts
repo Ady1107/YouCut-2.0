@@ -68,6 +68,7 @@ export interface IElectronAPI {
   resumeQueueCooldown: () => Promise<void>;
   clearCompletedQueue: () => Promise<void>;
   setQueueConcurrency: (n: number) => Promise<void>;
+  setConcurrentFragments: (n: number) => Promise<void>;
   onQueueUpdate: (callback: (payload: QueueStatePayload | QueueItem[]) => void) => () => void;
   onQueueProgress: (callback: (data: any) => void) => () => void;
 
@@ -127,6 +128,7 @@ const api: IElectronAPI = {
   resumeQueueCooldown: () => ipcRenderer.invoke('queue:resume-cooldown'),
   clearCompletedQueue: () => ipcRenderer.invoke('queue:clear-completed'),
   setQueueConcurrency: (n) => ipcRenderer.invoke('queue:set-concurrency', n),
+  setConcurrentFragments: (n) => ipcRenderer.invoke('queue:set-concurrent-fragments', n),
 
   onQueueUpdate: (callback) => {
     const handler = (_event: any, payload: any) => callback(payload);

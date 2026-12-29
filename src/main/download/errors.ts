@@ -30,13 +30,13 @@ export function classifyErrorFromStderr(rawStderr: string, attempts = 1): Classi
     };
   }
 
-  // 2. HTTP 403 Forbidden
+  // 2. HTTP 403 Forbidden (often an expired signed stream URL or HLS client mismatch, not a global IP rate limit)
   if (text.includes('403') || text.includes('forbidden')) {
     return {
       type: '403',
       message: 'Access forbidden by platform (HTTP 403)',
-      suggestedAction: 'Sign in with cookies or wait before trying again',
-      isRateLimit: true,
+      suggestedAction: 'Retrying with fallback client or sign in with cookies if persistent',
+      isRateLimit: false,
       stderrTail
     };
   }

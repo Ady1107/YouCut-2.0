@@ -16,9 +16,10 @@ import {
 } from '../../shared/types';
 import { queuePersistence } from './persist';
 import { classifyErrorFromStderr } from './errors';
-import { getPlaylistArchiveFilePath } from './playlist';
+import { detectPlaylistUrl, getPlaylistArchiveFilePath } from './playlist';
 import { resolveUniqueOutputPath } from './filename';
-import { splitStreamLines, parseFfmpegStatsLine } from './progressParser';
+import { buildFormatArgs } from './formatSelector';
+import { parseFfmpegStatsLine } from './progressParser';
 import { formatSpeed, formatEta } from '../../shared/format';
 
 interface ItemSpeedState {
@@ -53,8 +54,17 @@ class QueueManager {
   private cooldownTimer: NodeJS.Timeout | null = null;
   private cooldownAttempt = 0;
 
+  // Retry backoff & fallback state (prevents immediate retry hammering & handles IPv6/403 fallbacks)
+  private retryNotBefore = new Map<string, number>();
+  private itemDisableIpv4Fallback = new Set<string>();
+  private itemClientFallback = new Set<string>();
+  private lastPlaylistFinishAtMs = 0;
+  private playlistDelayTimer: NodeJS.Timeout | null = null;
+
   constructor() {
     if (!process.env.VITEST) {
+      const settings = settingsManager.getSettings();
+      this.concurrentFragments = Math.max(1, Math.min(32, settings.downloads?.concurrentFragments || 8));
       this.initFromStorage();
       this.startSparklineSampler();
       this.triggerNext();
@@ -308,6 +318,9 @@ class QueueManager {
     }
 
     this.itemSpeedTrackers.delete(id);
+    this.retryNotBefore.delete(id);
+    this.itemDisableIpv4Fallback.delete(id);
+    this.itemClientFallback.delete(id);
     if (item.status === 'downloading' || item.status === 'waiting') {
       item.status = 'paused';
       item.phase = 'Paused';
@@ -438,6 +451,9 @@ class QueueManager {
     }
 
     this.itemSpeedTrackers.delete(id);
+    this.retryNotBefore.delete(id);
+    this.itemDisableIpv4Fallback.delete(id);
+    this.itemClientFallback.delete(id);
     // Explicit cancel: delete partial .part files per Lesson 3
     this.cleanupPartFiles(item);
   }
@@ -513,12 +529,20 @@ class QueueManager {
   public retry(id: string): void {
     const item = this.items.find((i) => i.id === id);
     if (item) {
+      this.retryNotBefore.delete(id);
+      this.itemDisableIpv4Fallback.delete(id);
+      this.itemClientFallback.delete(id);
       item.status = 'waiting';
       item.phase = 'Waiting';
       item.attempts = 0;
       item.error = undefined;
       item.warning = undefined;
       item.progress.percent = 0;
+      item.progress.downloadedBytes = 0;
+      item.progress.speedBps = 0;
+      item.progress.speed = '—';
+      item.progress.etaSec = 0;
+      item.progress.eta = '—';
       this.persistQueue();
       this.broadcastState();
       this.triggerNext();
@@ -574,33 +598,59 @@ class QueueManager {
     if (this.activeProcesses.size >= this.maxConcurrency) return;
 
     let nextItem: QueueItem | null = null;
+    const now = Date.now();
+    const isEligible = (candidate?: QueueItem) => {
+      if (!candidate || candidate.status !== 'waiting') return false;
+      if (this.activeProcesses.has(candidate.id)) return false;
+      const waitUntil = this.retryNotBefore.get(candidate.id) || 0;
+      if (waitUntil > now) return false;
+      return true;
+    };
 
     for (const entryId of this.order) {
       const group = this.groups.find((g) => g.id === entryId);
       if (group) {
         for (const childId of group.childIds) {
-          const child = this.items.find((i) => i.id === childId && i.status === 'waiting');
-          if (child && !this.activeProcesses.has(child.id)) {
-            nextItem = child;
+          const child = this.items.find((i) => i.id === childId);
+          if (isEligible(child)) {
+            nextItem = child!;
             break;
           }
         }
         if (nextItem) break;
       } else {
-        const item = this.items.find((i) => i.id === entryId && i.status === 'waiting');
-        if (item && !this.activeProcesses.has(item.id)) {
-          nextItem = item;
+        const item = this.items.find((i) => i.id === entryId);
+        if (isEligible(item)) {
+          nextItem = item!;
           break;
         }
       }
     }
 
     if (!nextItem) {
-      nextItem = this.items.find((i) => i.status === 'waiting' && !this.activeProcesses.has(i.id)) || null;
+      nextItem = this.items.find((i) => isEligible(i)) || null;
     }
 
     if (!nextItem) return;
 
+    // Gentle 1.5s spacing between consecutive playlist videos (zero delay on the first video,
+    // no --sleep-requests 2 freezing every internal API call inside yt-dlp!).
+    const minPlaylistGapMs = 1500;
+    if (nextItem.groupId && this.lastPlaylistFinishAtMs > 0) {
+      const elapsed = now - this.lastPlaylistFinishAtMs;
+      if (elapsed < minPlaylistGapMs) {
+        if (!this.playlistDelayTimer) {
+          const waitMs = minPlaylistGapMs - elapsed;
+          this.playlistDelayTimer = setTimeout(() => {
+            this.playlistDelayTimer = null;
+            this.triggerNext();
+          }, waitMs);
+        }
+        return;
+      }
+    }
+
+    this.retryNotBefore.delete(nextItem.id);
     this.processItem(nextItem);
 
     if (this.activeProcesses.size < this.maxConcurrency) {
@@ -702,24 +752,46 @@ class QueueManager {
     item.progress.etaSec = 0;
     item.progress.eta = '—';
 
+    // Resolve live settings (ensures concurrentFragments & trimMode changes apply immediately)
+    const settings = settingsManager.getSettings();
+    const liveFragments = Math.max(
+      1,
+      Math.min(32, settings.downloads?.concurrentFragments || this.concurrentFragments || 8)
+    );
+    this.concurrentFragments = liveFragments;
+
     // Resolve FFmpeg directory
     const ffmpegPath = getBinaryPath('ffmpeg');
     const binDir = path.dirname(ffmpegPath);
 
-    // yt-dlp arguments per Part G (Deno runtime), Part D3 (gentle sleep for groups), Part B1 (numeric JSON)
-    const settings = settingsManager.getSettings();
+    // yt-dlp arguments:
+    // - Force IPv4 (-4) by default to avoid Indian/dual-stack IPv6 googlevideo.com CDN connect timeouts
+    //   (automatically falls back without -4 on attempt 2 if an IPv6-only network reports unreachable).
+    // - No hardcoded stale Chrome UA so yt-dlp sends matched native client headers (avoids 403s).
+    // - Explicit socket timeout & resilient retries prevent silent 90s hangs.
     const args: string[] = [
       '--newline',
       '--no-playlist',
       '--no-mtime',
-      '--ffmpeg-location', binDir
+      '--ffmpeg-location', binDir,
+      '--socket-timeout', '15',
+      '--retries', '5',
+      '--fragment-retries', '5',
+      '--file-access-retries', '3',
+      '--retry-sleep', 'http:exp=1:8',
+      '--retry-sleep', 'fragment:exp=1:8'
     ];
+    if (!this.itemDisableIpv4Fallback.has(item.id)) {
+      args.push('-4');
+    }
     if (hasDeno) {
       args.push('--js-runtimes', `deno:${denoPath}`);
     }
+    if (this.itemClientFallback.has(item.id)) {
+      args.push('--extractor-args', 'youtube:player_client=tv,android_vr,web');
+    }
     args.push(
-      '--user-agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-      '--concurrent-fragments', this.concurrentFragments.toString(),
+      '--concurrent-fragments', liveFragments.toString(),
       '--continue',
       '--progress-template',
       'download:progress:{"downloaded":"%(progress.downloaded_bytes)s","total":"%(progress.total_bytes)s","totalEst":"%(progress.total_bytes_estimate)s","speed":"%(progress.speed)s","eta":"%(progress.eta)s","status":"%(progress.status)s"}'
@@ -731,50 +803,34 @@ class QueueManager {
       args.push('--cookies-from-browser', settings.cookies.browser.toLowerCase());
     }
 
-    // Gentle batching for playlists to avoid 429 rate limiting & IP bans
+    // Playlist archive tracking using stable playlistId (not random group.id!)
     if (item.groupId) {
-      args.push('--sleep-interval', '2', '--max-sleep-interval', '5', '--sleep-requests', '2');
       const group = this.groups.find((g) => g.id === item.groupId);
       if (group && group.options.skipAlreadyDownloaded) {
-        const archiveFile = getPlaylistArchiveFilePath(group.id);
+        const stablePlaylistId = detectPlaylistUrl(group.sourceUrl).playlistId || group.id;
+        const archiveFile = getPlaylistArchiveFilePath(stablePlaylistId);
         args.push('--download-archive', archiveFile);
       }
     }
 
-    // Section clipping
+    // Section clipping (respects settings.downloads.trimMode and checks SOURCE duration, not endSec!)
+    const clipLengthSec = isClip && item.clip ? Math.max(1, item.clip.endSec - item.clip.startSec) : item.durationSec;
     if (isClip && item.clip) {
       args.push('--download-sections', `*${item.clip.startSec}-${item.clip.endSec}`);
-      const isExact = item.frameAccurate || item.clip.endSec <= 600;
+      const trimMode = settings.downloads?.trimMode || 'auto';
+      const isExact =
+        trimMode === 'exact'
+          ? true
+          : trimMode === 'fast'
+            ? Boolean(item.frameAccurate)
+            : Boolean(item.frameAccurate || (item.durationSec > 0 ? item.durationSec <= 600 : clipLengthSec <= 600));
       if (isExact) {
         args.push('--force-keyframes-at-cuts');
       }
     }
 
-    // Format selection
-    if (isAudioOnly) {
-      args.push('-x', '--audio-format', ext === 'm4a' ? 'm4a' : ext === 'wav' ? 'wav' : 'mp3');
-      const kbpsMatch = item.quality?.match(/(\d+)\s*kbps/i);
-      if (kbpsMatch) {
-        args.push('--audio-quality', `${kbpsMatch[1]}K`);
-      } else {
-        args.push('--audio-quality', '0');
-      }
-    } else {
-      const cleanQuality = (item.quality || '').trim();
-      const heightMatch = cleanQuality.match(/(\d+)p/i);
-
-      if (heightMatch && !cleanQuality.toLowerCase().startsWith('best available')) {
-        const height = parseInt(heightMatch[1], 10);
-        args.push(
-          '-f',
-          `bestvideo[height<=${height}][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=${height}]+bestaudio/best[height<=${height}]/best`
-        );
-      } else {
-        args.push('-f', 'bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[ext=mp4]/best');
-      }
-
-      args.push('--merge-output-format', ext === 'mov' ? 'mov' : 'mp4');
-    }
+    // Orientation-aware HTTPS-first format selection (fixes vertical Shorts + avoids slow m3u8/f616 403s)
+    args.push(...buildFormatArgs(item.quality, ext, isAudioOnly));
 
     // Output template
     args.push('-o', `${outputTemplatePath}.%(ext)s`);
@@ -824,9 +880,11 @@ class QueueManager {
 
     let stdoutAccumulator = '';
     let stderrBuffer = '';
+    let stdoutRemainder = '';
+    let stderrRemainder = '';
     let lastFfmpegBytes = 0;
     let lastFfmpegTimeMs = Date.now();
-    const clipLengthSec = isClip && item.clip ? Math.max(1, item.clip.endSec - item.clip.startSec) : item.durationSec;
+    let seenVideoTotalBytes = 0;
 
     const updateSmoothedSpeed = (itemId: string, bytes: number, fallbackBps = 0): number => {
       const now = Date.now();
@@ -877,82 +935,121 @@ class QueueManager {
       this.throttleBroadcast(item.id);
     };
 
+    const consumeChunk = (rawChunk: string, isStderr: boolean): string[] => {
+      const combined = (isStderr ? stderrRemainder : stdoutRemainder) + rawChunk;
+      const endsWithBreak = combined.endsWith('\n') || combined.endsWith('\r');
+      const parts = combined.split(/[\r\n]+/);
+      const remainder = endsWithBreak ? '' : (parts.pop() || '');
+      if (isStderr) stderrRemainder = remainder;
+      else stdoutRemainder = remainder;
+      return parts.map((l) => l.trim()).filter(Boolean);
+    };
+
+    const handleStdoutLine = (line: string) => {
+      if (line.startsWith('progress:{') || line.startsWith('download:{')) {
+        try {
+          const jsonStr = line.startsWith('progress:')
+            ? line.replace('progress:', '')
+            : line.replace('download:', '');
+          const parsed = JSON.parse(jsonStr);
+
+          const downloaded = parseInt(parsed.downloaded, 10);
+          const totalRaw = parseInt(parsed.total, 10);
+          const totalEstRaw = parseInt(parsed.totalEst, 10);
+          const rawSpeed = parseFloat(parsed.speed);
+          const rawEta = parseFloat(parsed.eta);
+
+          const safeDownloaded = isFinite(downloaded) && downloaded >= 0 ? downloaded : 0;
+          const safeTotal =
+            isFinite(totalRaw) && totalRaw > 0
+              ? totalRaw
+              : isFinite(totalEstRaw) && totalEstRaw > 0
+                ? totalEstRaw
+                : 0;
+          const safeRawSpeed = isFinite(rawSpeed) && rawSpeed > 0 ? rawSpeed : 0;
+
+          if (safeTotal > seenVideoTotalBytes) {
+            seenVideoTotalBytes = safeTotal;
+          }
+          const isAudioPhase = seenVideoTotalBytes > 0 && safeTotal > 0 && safeTotal < seenVideoTotalBytes * 0.4;
+
+          const smoothedBps = updateSmoothedSpeed(item.id, safeDownloaded, safeRawSpeed);
+          const pct =
+            safeTotal > 0 ? Math.min(99, Math.max(0, Math.round((safeDownloaded / safeTotal) * 100))) : item.progress.percent;
+
+          // Compute ETA from the SAME smoothed speed so card and overview strip match
+          let etaSec = 0;
+          if (safeTotal > 0 && smoothedBps > 1000) {
+            etaSec = Math.round(Math.max(0, safeTotal - safeDownloaded) / smoothedBps);
+          } else if (isFinite(rawEta) && rawEta > 0) {
+            etaSec = Math.round(rawEta);
+          }
+
+          item.phase = isAudioOnly ? 'Downloading audio' : isAudioPhase ? 'Downloading audio' : 'Downloading';
+          item.progress.percent = pct;
+          item.progress.downloadedBytes = safeDownloaded;
+          item.progress.totalBytes = safeTotal;
+          item.progress.speedBps = smoothedBps;
+          item.progress.speed = formatSpeed(smoothedBps);
+          item.progress.etaSec = etaSec;
+          item.progress.eta = formatEta(etaSec);
+
+          this.throttleBroadcast(item.id);
+        } catch {}
+      } else if (line.startsWith('[Merger]') || line.startsWith('[ExtractAudio]') || line.startsWith('[VideoConvertor]')) {
+        item.phase = 'Merging';
+        item.progress.speedBps = 0;
+        item.progress.speed = '—';
+        item.progress.etaSec = 0;
+        item.progress.eta = '—';
+        this.throttleBroadcast(item.id);
+      } else {
+        handleFfmpegLine(line);
+      }
+    };
+
     child.stdout?.on('data', (data) => {
+      if (this.activeProcesses.get(item.id)?.process !== child) return;
       if (child.pid) this.resetWatchdog(item, child.pid);
       const text = data.toString('utf-8');
       stdoutAccumulator += text;
 
-      const lines = splitStreamLines(text);
-      for (const line of lines) {
-        if (line.startsWith('progress:{') || line.startsWith('download:{')) {
-          try {
-            const jsonStr = line.startsWith('progress:')
-              ? line.replace('progress:', '')
-              : line.replace('download:', '');
-            const parsed = JSON.parse(jsonStr);
-
-            const downloaded = parseInt(parsed.downloaded, 10);
-            const totalRaw = parseInt(parsed.total, 10);
-            const totalEstRaw = parseInt(parsed.totalEst, 10);
-            const rawSpeed = parseFloat(parsed.speed);
-            const rawEta = parseFloat(parsed.eta);
-
-            const safeDownloaded = isFinite(downloaded) && downloaded >= 0 ? downloaded : 0;
-            const safeTotal =
-              isFinite(totalRaw) && totalRaw > 0
-                ? totalRaw
-                : isFinite(totalEstRaw) && totalEstRaw > 0
-                  ? totalEstRaw
-                  : 0;
-            const safeRawSpeed = isFinite(rawSpeed) && rawSpeed > 0 ? rawSpeed : 0;
-
-            const smoothedBps = updateSmoothedSpeed(item.id, safeDownloaded, safeRawSpeed);
-            const pct =
-              safeTotal > 0 ? Math.min(99, Math.max(0, Math.round((safeDownloaded / safeTotal) * 100))) : item.progress.percent;
-
-            // Compute ETA from the SAME smoothed speed so card and overview strip match
-            let etaSec = 0;
-            if (safeTotal > 0 && smoothedBps > 1000) {
-              etaSec = Math.round(Math.max(0, safeTotal - safeDownloaded) / smoothedBps);
-            } else if (isFinite(rawEta) && rawEta > 0) {
-              etaSec = Math.round(rawEta);
-            }
-
-            item.phase = 'Downloading';
-            item.progress.percent = pct;
-            item.progress.downloadedBytes = safeDownloaded;
-            item.progress.totalBytes = safeTotal;
-            item.progress.speedBps = smoothedBps;
-            item.progress.speed = formatSpeed(smoothedBps);
-            item.progress.etaSec = etaSec;
-            item.progress.eta = formatEta(etaSec);
-
-            this.throttleBroadcast(item.id);
-          } catch {}
-        } else {
-          handleFfmpegLine(line);
-        }
+      for (const line of consumeChunk(text, false)) {
+        handleStdoutLine(line);
       }
     });
 
     child.stderr?.on('data', (data) => {
+      if (this.activeProcesses.get(item.id)?.process !== child) return;
       if (child.pid) this.resetWatchdog(item, child.pid);
       const text = data.toString('utf-8');
       stderrBuffer += text;
 
       // FFmpeg stats are emitted to stderr separated by \r
-      const lines = splitStreamLines(text);
-      for (const line of lines) {
+      for (const line of consumeChunk(text, true)) {
         handleFfmpegLine(line);
       }
     });
 
     child.on('close', async (exitCode) => {
+      // Flush any trailing buffered lines
+      if (stdoutRemainder.trim()) handleStdoutLine(stdoutRemainder.trim());
+      if (stderrRemainder.trim()) handleFfmpegLine(stderrRemainder.trim());
+
       const active = this.activeProcesses.get(item.id);
-      if (active?.watchdog) clearTimeout(active.watchdog);
+      const isCurrentProcess = active?.process === child;
+      if (active?.watchdog && isCurrentProcess) clearTimeout(active.watchdog);
       if (child.pid) unregisterChildPid(child.pid);
+      if (!isCurrentProcess) {
+        // Stale close event from an already paused/replaced process; never clobber the active replacement!
+        return;
+      }
       this.activeProcesses.delete(item.id);
       this.itemSpeedTrackers.delete(item.id);
+
+      if (item.groupId) {
+        this.lastPlaylistFinishAtMs = Date.now();
+      }
 
       console.log(`[Queue] Process exited code ${exitCode} for "${item.title}"`);
 
@@ -991,6 +1088,21 @@ class QueueManager {
     const expectedDuration = item.clip ? Math.max(1, item.clip.endSec - item.clip.startSec) : item.durationSec;
     const isClip = Boolean(item.clip && (item.clip.endSec > item.clip.startSec || item.clip.startSec > 0));
 
+    // Playlist archive skip handling: treat as clean Done rather than warning "file does not exist"
+    if (item.groupId && stdout && stdout.includes('has already been recorded in the archive')) {
+      item.status = 'done';
+      item.phase = 'Skipped (already downloaded)';
+      item.progress.percent = 100;
+      item.progress.speedBps = 0;
+      item.progress.speed = '—';
+      item.progress.etaSec = 0;
+      item.progress.eta = '—';
+      item.finishedAt = Date.now();
+      this.itemDisableIpv4Fallback.delete(item.id);
+      this.itemClientFallback.delete(item.id);
+      return;
+    }
+
     // A2 & Correction 1: ffprobe and metadata validation
     const validation = await validateOutputWithFFprobe({
       filePath: outputFilePath,
@@ -1024,6 +1136,8 @@ class QueueManager {
     item.finishedAt = Date.now();
     item.sizeBytes = validation.fileSizeBytes;
     item.durationSec = validation.durationSeconds || expectedDuration;
+    this.itemDisableIpv4Fallback.delete(item.id);
+    this.itemClientFallback.delete(item.id);
 
     // Reset cooldown attempt on successful download
     this.cooldownAttempt = 0;
@@ -1074,6 +1188,9 @@ class QueueManager {
     item.progress.speed = '—';
     item.progress.etaSec = 0;
     item.progress.eta = '—';
+    if (item.progress.downloadedBytes === 0) {
+      item.progress.percent = 0;
+    }
 
     if (classified.isRateLimit) {
       item.status = 'failed';
@@ -1084,18 +1201,40 @@ class QueueManager {
       return;
     }
 
-    // Normal transient errors: backoff retry once after 5s
-    if (item.attempts < 2) {
-      console.warn(`[Queue] Item "${item.title}" failed attempt ${item.attempts}. Retrying in 5s...`);
+    const lowerErr = (rawError || '').toLowerCase();
+    const shouldRetry =
+      item.attempts < 2 &&
+      !['private', 'age', 'unavailable', 'geo', 'disk'].includes(classified.type);
+
+    if (shouldRetry) {
+      const delayMs = classified.type === '403' ? 3000 : 5000;
+      if (classified.type === '403') {
+        this.itemClientFallback.add(item.id);
+      }
+      if (
+        classified.type === 'network' &&
+        (lowerErr.includes('network is unreachable') ||
+          lowerErr.includes('cannot assign requested address') ||
+          lowerErr.includes('getaddrinfo failed') ||
+          lowerErr.includes('no route to host'))
+      ) {
+        this.itemDisableIpv4Fallback.add(item.id);
+      }
+
+      console.warn(
+        `[Queue] Item "${item.title}" failed attempt ${item.attempts} (${classified.type}). Retrying in ${delayMs / 1000}s...`
+      );
       item.status = 'waiting';
       item.phase = 'Waiting';
-      item.error = `Retrying in 5s... (${classified.message})`;
+      item.error = `Retrying in ${delayMs / 1000}s... (${classified.message})`;
+      this.retryNotBefore.set(item.id, Date.now() + delayMs);
       setTimeout(() => {
         if (item.status === 'waiting') {
           this.triggerNext();
         }
-      }, 5000);
+      }, delayMs);
     } else {
+      this.retryNotBefore.delete(item.id);
       item.status = 'failed';
       item.phase = 'Failed';
       item.error = `${classified.message} · ${classified.suggestedAction}`;

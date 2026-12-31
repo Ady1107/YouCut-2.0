@@ -13,6 +13,8 @@ export interface AppSettings {
     concurrentFragments: number;
     defaultVideoFormat: string;
     trimMode: 'auto' | 'fast' | 'exact';
+    whatsappCompatYouTube: boolean;
+    completionSound: boolean;
   };
   updates: {
     app: {
@@ -46,7 +48,9 @@ export function getDefaultSettings(): AppSettings {
       lastFolderByPlatform: {},
       concurrentFragments: 8,
       defaultVideoFormat: 'mp4',
-      trimMode: 'auto'
+      trimMode: 'auto',
+      whatsappCompatYouTube: false,
+      completionSound: true
     },
     updates: {
       app: {

@@ -6,6 +6,11 @@ import crypto from 'crypto';
 import { historyStore } from '../src/main/download/history';
 import { updatesManager } from '../src/main/config/updates';
 import {
+  extractYouTubeVideoId,
+  getHistoryThumbnailUrl,
+  isLocalVideoFilePath
+} from '../src/shared/thumbnail';
+import {
   parseBinaryVersion,
   compareBinaryVersions,
   shouldReplaceUserBinary
@@ -131,6 +136,49 @@ describe('History Store Playlist & Shorts Grouping', () => {
       const afterClean = historyStore.getAllWithExistence();
       expect(afterClean.length).toBe(1);
       expect(afterClean[0].id).toBe('keep-1');
+    } finally {
+      historyStore.stopWatching();
+      fs.rmSync(tmpHome, { recursive: true, force: true });
+      delete process.env.YOUCUT_HOME;
+    }
+  });
+
+  it('resolves History thumbnail URLs and extracts cached local video frames via ffmpeg', async () => {
+    expect(extractYouTubeVideoId('https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=12s')).toBe('dQw4w9WgXcQ');
+    expect(extractYouTubeVideoId('https://youtu.be/_nj-LnZqY-0')).toBe('_nj-LnZqY-0');
+    expect(extractYouTubeVideoId('https://www.youtube.com/shorts/AbCdEfGh123')).toBe('AbCdEfGh123');
+    expect(extractYouTubeVideoId('https://www.instagram.com/reel/XYZ123/')).toBeNull();
+
+    expect(
+      getHistoryThumbnailUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'youtube')
+    ).toBe('https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg');
+    expect(
+      getHistoryThumbnailUrl('https://www.instagram.com/reel/XYZ/', 'instagram', 'https://cdn.example/thumb.jpg')
+    ).toBe('https://cdn.example/thumb.jpg');
+    expect(getHistoryThumbnailUrl('https://www.facebook.com/watch/?v=123', 'facebook')).toBeNull();
+    expect(isLocalVideoFilePath('C:\\Videos\\clip.mp4')).toBe(true);
+    expect(isLocalVideoFilePath('C:\\Audio\\song.mp3')).toBe(false);
+
+    const ffmpeg = path.resolve(process.cwd(), 'resources', 'bin', process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
+    if (!fs.existsSync(ffmpeg)) return;
+
+    const { execFileSync } = await import('child_process');
+    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'youcut-hist-thumb-'));
+    process.env.YOUCUT_HOME = tmpHome;
+    try {
+      const videoPath = path.join(tmpHome, 'sample.mp4');
+      execFileSync(ffmpeg, [
+        '-y', '-v', 'error',
+        '-f', 'lavfi', '-i', 'color=c=red:s=320x180:d=1',
+        '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+        videoPath
+      ]);
+      const dataUrl = await historyStore.getOrCreateVideoThumbnail('vid-1', videoPath);
+      expect(dataUrl).toMatch(/^data:image\/jpeg;base64,/);
+
+      // Second call hits cache even cleanly
+      const cached = await historyStore.getOrCreateVideoThumbnail('vid-1', videoPath);
+      expect(cached).toBe(dataUrl);
     } finally {
       historyStore.stopWatching();
       fs.rmSync(tmpHome, { recursive: true, force: true });

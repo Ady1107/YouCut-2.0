@@ -20,6 +20,7 @@ import { secondsToMs } from '../utils/time';
 import { writeClipboardText } from '../utils/clipboard';
 import { PlatformFilterTabs } from '../components/PlatformFilterTabs';
 import { SortDropdown, SortOption } from '../components/SortDropdown';
+import { MediaThumbnail } from '../components/MediaThumbnail';
 import { PLATFORM_STYLES, PlatformFilter } from '../utils/platform';
 
 export interface HistoryRecord {
@@ -41,6 +42,7 @@ export interface HistoryRecord {
   groupTitle?: string;
   indexInGroup?: number;
   totalInGroup?: number;
+  thumbnailUrl?: string;
   fileExists?: boolean;
 }
 
@@ -606,13 +608,8 @@ export const HistoryRoute: React.FC = () => {
                   >
                     <Card className={`p-4 sm:p-5 bg-card border-border ${pStyle.hoverBorder} flex flex-col gap-3 shadow-sm transition-colors rounded-[18px] group`}>
                       <div className="flex items-start gap-3.5 min-w-0">
-                        {/* Platform Media Tile */}
-                        <div
-                          className={`w-11 h-11 rounded-[12px] ${pStyle.bg} ${pStyle.text} border border-border-subtle flex items-center justify-center flex-none transition-transform duration-150 group-hover:scale-[1.03]`}
-                          title={pStyle.label}
-                        >
-                          <PIcon size={20} />
-                        </div>
+                        {/* Video Thumbnail (with platform icon fallback) */}
+                        <MediaThumbnail item={item} pStyle={pStyle} isMissing={isMissing} />
 
                         {/* Title & Meta */}
                         <div className="flex flex-col gap-1.5 min-w-0 flex-1">

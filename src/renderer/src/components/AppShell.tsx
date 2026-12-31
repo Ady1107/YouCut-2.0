@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { useNavigation } from '../context/NavigationContext';
 import { Sidebar } from './Sidebar';
 import { Home } from '../routes/Home';
@@ -10,7 +10,18 @@ import { HistoryRoute } from '../routes/History';
 import { SettingsRoute } from '../routes/Settings';
 
 export const AppShell: React.FC = () => {
-  const { currentRoute } = useNavigation();
+  const { currentRoute, showToast } = useNavigation();
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.api?.onQueueToast) {
+      return window.api.onQueueToast((data) => {
+        if (data?.message) {
+          showToast(data.message, data.type || 'info');
+        }
+      });
+    }
+    return undefined;
+  }, [showToast]);
 
   return (
     <div className="w-screen h-screen overflow-hidden bg-background text-foreground flex antialiased select-none font-sans">

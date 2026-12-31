@@ -1,6 +1,9 @@
 import fs from 'fs';
 import path from 'path';
-import { getYouCutHome } from '../config/paths';
+import crypto from 'crypto';
+import { execFile } from 'child_process';
+import { getYouCutHome, getBinaryPath } from '../config/paths';
+import { isLocalVideoFilePath } from '../../shared/thumbnail';
 
 export interface HistoryRecord {
   id: string;
@@ -21,6 +24,7 @@ export interface HistoryRecord {
   groupTitle?: string;
   indexInGroup?: number;
   totalInGroup?: number;
+  thumbnailUrl?: string;
   fileExists?: boolean;
 }
 
@@ -29,10 +33,116 @@ class HistoryStore {
   private onChangeCallback: (() => void) | null = null;
   private debounceTimer: NodeJS.Timeout | null = null;
   private lastExistenceSig = '';
+  private inflightThumbs = new Map<string, Promise<string | null>>();
+  private activeThumbJobs = 0;
+  private thumbWaiters: Array<() => void> = [];
 
   private getFilePath(): string {
     const home = getYouCutHome();
     return path.join(home, 'history.json');
+  }
+
+  private getThumbsDir(): string {
+    return path.join(getYouCutHome(), 'thumbs');
+  }
+
+  private getThumbCachePath(id: string): string {
+    const safeKey = crypto.createHash('sha1').update(String(id || 'unknown')).digest('hex').slice(0, 20);
+    return path.join(this.getThumbsDir(), `${safeKey}.jpg`);
+  }
+
+  private removeThumbCache(id: string): void {
+    try {
+      const p = this.getThumbCachePath(id);
+      if (fs.existsSync(p)) fs.unlinkSync(p);
+    } catch {}
+  }
+
+  private async runWithThumbSlot<T>(task: () => Promise<T>): Promise<T> {
+    if (this.activeThumbJobs >= 2) {
+      await new Promise<void>((resolve) => this.thumbWaiters.push(resolve));
+    }
+    this.activeThumbJobs++;
+    try {
+      return await task();
+    } finally {
+      this.activeThumbJobs--;
+      const next = this.thumbWaiters.shift();
+      if (next) next();
+    }
+  }
+
+  private extractFrame(ffmpegPath: string, filePath: string, outPath: string, seekSec: string): Promise<boolean> {
+    return new Promise((resolve) => {
+      execFile(
+        ffmpegPath,
+        [
+          '-y',
+          '-v', 'error',
+          '-ss', seekSec,
+          '-i', filePath,
+          '-frames:v', '1',
+          '-vf', 'scale=320:-2',
+          '-q:v', '6',
+          outPath
+        ],
+        { timeout: 6000, windowsHide: true },
+        (err) => {
+          if (!err && fs.existsSync(outPath) && fs.statSync(outPath).size > 0) {
+            resolve(true);
+          } else {
+            resolve(false);
+          }
+        }
+      );
+    });
+  }
+
+  public async getOrCreateVideoThumbnail(id: string, filePath: string): Promise<string | null> {
+    if (!id || !filePath || !isLocalVideoFilePath(filePath) || !this.checkExists(filePath)) {
+      return null;
+    }
+
+    const cachePath = this.getThumbCachePath(id);
+    try {
+      if (fs.existsSync(cachePath) && fs.statSync(cachePath).size > 0) {
+        const buf = fs.readFileSync(cachePath);
+        return `data:image/jpeg;base64,${buf.toString('base64')}`;
+      }
+    } catch {}
+
+    const existing = this.inflightThumbs.get(id);
+    if (existing) return existing;
+
+    const job = this.runWithThumbSlot(async () => {
+      try {
+        const ffmpegPath = getBinaryPath('ffmpeg');
+        if (!fs.existsSync(ffmpegPath)) return null;
+
+        const thumbsDir = this.getThumbsDir();
+        if (!fs.existsSync(thumbsDir)) {
+          fs.mkdirSync(thumbsDir, { recursive: true });
+        }
+
+        let ok = await this.extractFrame(ffmpegPath, filePath, cachePath, '0.5');
+        if (!ok) {
+          ok = await this.extractFrame(ffmpegPath, filePath, cachePath, '0');
+        }
+        if (!ok || !fs.existsSync(cachePath)) {
+          try { if (fs.existsSync(cachePath)) fs.unlinkSync(cachePath); } catch {}
+          return null;
+        }
+        const buf = fs.readFileSync(cachePath);
+        return `data:image/jpeg;base64,${buf.toString('base64')}`;
+      } catch {
+        return null;
+      } finally {
+        this.inflightThumbs.delete(id);
+      }
+    });
+
+    this.inflightThumbs.set(id, job);
+    return job;
   }
 
   private stripComputed(record: HistoryRecord): HistoryRecord {
@@ -167,7 +277,11 @@ class HistoryStore {
   public removeMissing(): number {
     try {
       const list = this.getAll();
-      const kept = list.filter((item) => this.checkExists(item.filePath));
+      const kept: HistoryRecord[] = [];
+      for (const item of list) {
+        if (this.checkExists(item.filePath)) kept.push(item);
+        else this.removeThumbCache(item.id);
+      }
       const removedCount = list.length - kept.length;
       if (removedCount > 0) {
         fs.writeFileSync(
@@ -220,6 +334,10 @@ class HistoryStore {
   public clear(): void {
     try {
       fs.writeFileSync(this.getFilePath(), '[]', 'utf-8');
+      const thumbsDir = this.getThumbsDir();
+      if (fs.existsSync(thumbsDir)) {
+        fs.rmSync(thumbsDir, { recursive: true, force: true });
+      }
       this.lastExistenceSig = '';
       this.syncWatchers([]);
     } catch (e) {
@@ -231,6 +349,7 @@ class HistoryStore {
     try {
       const list = this.getAll().filter((item) => item.id !== id);
       fs.writeFileSync(this.getFilePath(), JSON.stringify(list, null, 2), 'utf-8');
+      this.removeThumbCache(id);
       this.syncWatchers(list);
     } catch (e) {
       console.error('[HistoryStore] Failed to remove history item:', e);

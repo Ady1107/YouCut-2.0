@@ -42,6 +42,7 @@ export interface HistoryRecord {
   isFullVideo: boolean;
   startSec?: number;
   endSec?: number;
+  thumbnailUrl?: string;
   fileExists?: boolean;
 }
 
@@ -76,6 +77,7 @@ export interface IElectronAPI {
   setConcurrentFragments: (n: number) => Promise<void>;
   onQueueUpdate: (callback: (payload: QueueStatePayload | QueueItem[]) => void) => () => void;
   onQueueProgress: (callback: (data: any) => void) => () => void;
+  onQueueToast: (callback: (data: { message: string; type?: 'info' | 'success' | 'error' }) => void) => () => void;
 
   // Playlist methods
   detectPlaylist: (url: string) => Promise<PlaylistDetectResult>;
@@ -86,6 +88,7 @@ export interface IElectronAPI {
   clearHistory: () => Promise<void>;
   removeHistoryItem: (id: string) => Promise<void>;
   removeMissingHistory: () => Promise<number>;
+  getHistoryThumbnail: (id: string, filePath: string) => Promise<string | null>;
   checkHistoryDuplicate: (url: string, format: string, isFullVideo: boolean, startSec?: number, endSec?: number) => Promise<HistoryRecord | undefined>;
   onHistoryUpdated: (callback: () => void) => () => void;
 
@@ -95,6 +98,10 @@ export interface IElectronAPI {
   openNotices: () => Promise<boolean>;
   openDirectoryDialog: (defaultPath?: string) => Promise<string | null>;
   getDefaultDownloadDir: (platform: string) => Promise<string>;
+  checkDiskSpace: (
+    targetDir: string,
+    estimatedBytes?: number
+  ) => Promise<{ low: boolean; freeBytes: number | null; requiredBytes: number; message: string }>;
 
   // Settings & Updates
   getSettings: () => Promise<any>;
@@ -146,6 +153,11 @@ const api: IElectronAPI = {
     ipcRenderer.on('queue:progress', handler);
     return () => ipcRenderer.removeListener('queue:progress', handler);
   },
+  onQueueToast: (callback) => {
+    const handler = (_event: any, data: any) => callback(data);
+    ipcRenderer.on('queue:toast', handler);
+    return () => ipcRenderer.removeListener('queue:toast', handler);
+  },
 
   detectPlaylist: (url) => ipcRenderer.invoke('playlist:detect', url),
   fetchPlaylist: (url) => ipcRenderer.invoke('playlist:fetch', url),
@@ -154,6 +166,7 @@ const api: IElectronAPI = {
   clearHistory: () => ipcRenderer.invoke('history:clear'),
   removeHistoryItem: (id) => ipcRenderer.invoke('history:remove', id),
   removeMissingHistory: () => ipcRenderer.invoke('history:remove-missing'),
+  getHistoryThumbnail: (id, filePath) => ipcRenderer.invoke('history:get-thumbnail', id, filePath),
   checkHistoryDuplicate: (url, format, isFullVideo, startSec, endSec) =>
     ipcRenderer.invoke('history:check-duplicate', url, format, isFullVideo, startSec, endSec),
   onHistoryUpdated: (callback) => {
@@ -167,6 +180,8 @@ const api: IElectronAPI = {
   openNotices: () => ipcRenderer.invoke('shell:open-notices'),
   openDirectoryDialog: (defaultPath) => ipcRenderer.invoke('dialog:open-directory', defaultPath),
   getDefaultDownloadDir: (platform) => ipcRenderer.invoke('downloads:get-default', platform),
+  checkDiskSpace: (targetDir, estimatedBytes) =>
+    ipcRenderer.invoke('system:check-disk-space', targetDir, estimatedBytes),
 
   getSettings: () => ipcRenderer.invoke('settings:get'),
   patchSettings: (partial) => ipcRenderer.invoke('settings:patch', partial),

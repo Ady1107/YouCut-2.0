@@ -1,9 +1,10 @@
-import React, { createContext, useContext, useState, useEffect, ReactNode, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, ReactNode, useCallback, useRef } from 'react';
 import {
   QueueItem,
   QueueGroup,
   QueueStatePayload
 } from '../../../shared/types';
+import { playCompletionChime } from '../utils/sound';
 
 export interface QueueContextType {
   items: QueueItem[];
@@ -61,9 +62,60 @@ export const QueueProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   const [cooldownReason, setCooldownReason] = useState<string | undefined>(undefined);
   const [speedHistory, setSpeedHistory] = useState<number[]>(new Array(21).fill(0));
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
+  const hasLoadedInitialRef = useRef(false);
+  const prevStatusMapRef = useRef<Map<string, string>>(new Map());
+
+  const maybePlayCompletionSound = useCallback((nextItems: QueueItem[], nextGroups: QueueGroup[]) => {
+    const prevMap = prevStatusMapRef.current;
+    const isInitial = !hasLoadedInitialRef.current;
+    const nextMap = new Map<string, string>();
+    for (const it of nextItems) nextMap.set(it.id, it.status);
+    prevStatusMapRef.current = nextMap;
+    hasLoadedInitialRef.current = true;
+    if (isInitial) return;
+
+    const newlyDone = nextItems.filter((it) => {
+      const prev = prevMap.get(it.id);
+      return prev && prev !== 'done' && it.status === 'done';
+    });
+    if (newlyDone.length === 0) return;
+
+    let playPlaylist = false;
+    const groupMap = new Map(nextGroups.map((g) => [g.id, g]));
+    const checkedGroups = new Set<string>();
+    for (const it of newlyDone) {
+      if (it.groupId && !checkedGroups.has(it.groupId)) {
+        checkedGroups.add(it.groupId);
+        const group = groupMap.get(it.groupId);
+        if (group) {
+          const children = nextItems.filter((c) => c.groupId === group.id);
+          const allTerminal =
+            children.length > 0 &&
+            children.every((c) => ['done', 'warning', 'failed', 'canceled'].includes(c.status));
+          if (allTerminal) {
+            playPlaylist = true;
+          }
+        }
+      }
+    }
+
+    const trigger = (enabled: boolean) => {
+      if (enabled) playCompletionChime(playPlaylist ? 'playlist' : 'item');
+    };
+
+    if (typeof window !== 'undefined' && window.api?.getSettings) {
+      window.api
+        .getSettings()
+        .then((s: any) => trigger(s?.downloads?.completionSound !== false))
+        .catch(() => trigger(true));
+    } else {
+      trigger(true);
+    }
+  }, []);
 
   const applyPayload = useCallback((payload: QueueStatePayload | QueueItem[]) => {
     if (Array.isArray(payload)) {
+      maybePlayCompletionSound(payload, []);
       setItems(payload);
       setOrder((prev) => (prev.length > 0 ? prev : payload.map((i) => i.id)));
       const waiting = payload.filter((i) => i.status === 'waiting');
@@ -80,6 +132,7 @@ export const QueueProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     }
 
     if (payload && typeof payload === 'object') {
+      maybePlayCompletionSound(payload.items || [], payload.groups || []);
       setItems(payload.items || []);
       setGroups(payload.groups || []);
       setOrder(payload.order || []);
@@ -98,7 +151,7 @@ export const QueueProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         setSpeedHistory(payload.speedHistory);
       }
     }
-  }, []);
+  }, [maybePlayCompletionSound]);
 
   useEffect(() => {
     if (typeof window !== 'undefined' && window.api?.getQueue) {

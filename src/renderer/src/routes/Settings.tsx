@@ -34,6 +34,8 @@ export const SettingsRoute: React.FC = () => {
   const [formatDropdownOpen, setFormatDropdownOpen] = useState<boolean>(false);
   const [trimMode, setTrimMode] = useState<string>('Auto (recommended)');
   const [trimDropdownOpen, setTrimDropdownOpen] = useState<boolean>(false);
+  const [whatsappCompatYouTube, setWhatsappCompatYouTube] = useState<boolean>(false);
+  const [completionSound, setCompletionSound] = useState<boolean>(true);
 
   // Toggles state
   const [youcutAutoUpdate, setYoucutAutoUpdate] = useState<boolean>(true);
@@ -79,6 +81,12 @@ export const SettingsRoute: React.FC = () => {
           if (s.downloads?.trimMode) {
             const tm = s.downloads.trimMode;
             setTrimMode(tm === 'exact' ? 'Exact (slower)' : tm === 'fast' ? 'Fast (keyframes)' : 'Auto (recommended)');
+          }
+          if (s.downloads?.whatsappCompatYouTube !== undefined) {
+            setWhatsappCompatYouTube(Boolean(s.downloads.whatsappCompatYouTube));
+          }
+          if (s.downloads?.completionSound !== undefined) {
+            setCompletionSound(Boolean(s.downloads.completionSound));
           }
           if (s.updates?.app?.checkOnStartup !== undefined) setYoucutAutoUpdate(s.updates.app.checkOnStartup);
           if (s.updates?.ytdlp?.autoUpdate !== undefined) setYtdlpAutoUpdate(s.updates.ytdlp.autoUpdate);
@@ -1169,6 +1177,71 @@ export const SettingsRoute: React.FC = () => {
                   ))}
                 </div>
               )}
+            </div>
+          </div>
+
+          {/* Compatibility & Sound Toggles */}
+          <div className="mt-5 pt-4 border-t border-divider grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="flex items-start gap-3">
+              <button
+                type="button"
+                role="switch"
+                data-testid="toggle-whatsapp-youtube"
+                aria-checked={whatsappCompatYouTube}
+                onClick={() => {
+                  const next = !whatsappCompatYouTube;
+                  setWhatsappCompatYouTube(next);
+                  window.api?.patchSettings?.({ downloads: { whatsappCompatYouTube: next } });
+                }}
+                className={`w-11 h-[26px] rounded-full transition-colors relative cursor-pointer focus:outline-none shrink-0 mt-0.5 ${
+                  whatsappCompatYouTube ? 'bg-accent' : 'bg-track'
+                }`}
+              >
+                <span
+                  className={`block w-4 h-4 rounded-full bg-white transition-transform shadow-sm absolute top-[5px] ${
+                    whatsappCompatYouTube ? 'left-[23px]' : 'left-[5px]'
+                  }`}
+                />
+              </button>
+              <div className="min-w-0">
+                <div className="text-[13px] font-medium text-foreground leading-snug">
+                  WhatsApp-compatible MP4 (YouTube)
+                </div>
+                <div className="text-[11.5px] text-foreground-muted leading-snug mt-0.5">
+                  Converts YouTube MP4s to H.264 + AAC-LC + faststart. Instagram &amp; Facebook are always enabled.
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-start gap-3">
+              <button
+                type="button"
+                role="switch"
+                data-testid="toggle-completion-sound"
+                aria-checked={completionSound}
+                onClick={() => {
+                  const next = !completionSound;
+                  setCompletionSound(next);
+                  window.api?.patchSettings?.({ downloads: { completionSound: next } });
+                }}
+                className={`w-11 h-[26px] rounded-full transition-colors relative cursor-pointer focus:outline-none shrink-0 mt-0.5 ${
+                  completionSound ? 'bg-accent' : 'bg-track'
+                }`}
+              >
+                <span
+                  className={`block w-4 h-4 rounded-full bg-white transition-transform shadow-sm absolute top-[5px] ${
+                    completionSound ? 'left-[23px]' : 'left-[5px]'
+                  }`}
+                />
+              </button>
+              <div className="min-w-0">
+                <div className="text-[13px] font-medium text-foreground leading-snug">
+                  Completion sound
+                </div>
+                <div className="text-[11.5px] text-foreground-muted leading-snug mt-0.5">
+                  Play a soft chime when a download or playlist finishes.
+                </div>
+              </div>
             </div>
           </div>
         </div>

@@ -21,6 +21,7 @@ import { resolveUniqueOutputPath } from './filename';
 import { buildFormatArgs } from './formatSelector';
 import { parseFfmpegStatsLine } from './progressParser';
 import { ensureWhatsAppCompatibleMp4 } from './whatsappCompat';
+import { checkDiskSpaceForTarget } from './diskSpace';
 import { formatSpeed, formatEta } from '../../shared/format';
 
 interface ItemSpeedState {
@@ -713,6 +714,13 @@ class QueueManager {
       } catch {}
     }
 
+    // Low disk space warning before spawning download
+    const diskCheck = checkDiskSpaceForTarget(item.outputDir, item.sizeBytes || 0);
+    if (diskCheck.low) {
+      console.warn(`[Queue] ${diskCheck.message}`);
+      this.emitToast(diskCheck.message, 'error');
+    }
+
     // A1: Resolve unique final path BEFORE spawning.
     // On resume of a full video, reuse the previous target path if its final file doesn't exist yet
     // so yt-dlp --continue picks up the exact same .part file instead of appending " (2)".
@@ -1098,11 +1106,18 @@ class QueueManager {
       return;
     }
 
-    // Ensure Instagram & Facebook MP4 downloads are universally playable on WhatsApp (H.264 + AAC-LC + faststart)
-    if (
+    // Ensure Instagram & Facebook MP4 downloads (and YouTube when enabled in Settings)
+    // are universally playable on WhatsApp (H.264 + AAC-LC + faststart)
+    const waYouTubeEnabled = Boolean(settingsManager.getSettings().downloads?.whatsappCompatYouTube);
+    const shouldNormalizeForWhatsApp =
       !isAudioOnly &&
-      (item.platform === 'instagram' || item.platform === 'facebook') &&
       item.format.toLowerCase() === 'mp4' &&
+      (item.platform === 'instagram' ||
+        item.platform === 'facebook' ||
+        (item.platform === 'youtube' && waYouTubeEnabled));
+
+    if (
+      shouldNormalizeForWhatsApp &&
       !(stdout && stdout.includes('has already been downloaded')) &&
       fs.existsSync(outputFilePath)
     ) {
@@ -1187,7 +1202,8 @@ class QueueManager {
       groupId: item.groupId,
       groupTitle: group?.title,
       indexInGroup: item.indexInGroup,
-      totalInGroup: group?.childIds?.length
+      totalInGroup: group?.childIds?.length,
+      thumbnailUrl: item.thumbnailUrl || undefined
     });
 
     // Broadcast history update to all renderer windows
@@ -1351,6 +1367,15 @@ class QueueManager {
       cooldownReason: this.cooldownReason || undefined,
       speedHistory: [...this.speedHistory]
     };
+  }
+
+  private emitToast(message: string, type: 'info' | 'success' | 'error' = 'info') {
+    const windows = BrowserWindow?.getAllWindows?.() || [];
+    for (const win of windows) {
+      if (!win.isDestroyed()) {
+        win.webContents.send('queue:toast', { message, type });
+      }
+    }
   }
 
   private broadcastState() {

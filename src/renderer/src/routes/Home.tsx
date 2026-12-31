@@ -15,40 +15,9 @@ import {
 } from '../components/Icons';
 import { readClipboardText } from '../utils/clipboard';
 import { secondsToMs } from '../utils/time';
+import { MediaThumbnail } from '../components/MediaThumbnail';
+import { PLATFORM_STYLES } from '../utils/platform';
 import type { HistoryRecord } from './History';
-
-const PLATFORM_STYLES: Record<
-  'youtube' | 'instagram' | 'facebook',
-  {
-    label: string;
-    bg: string;
-    text: string;
-    borderHover: string;
-    icon: React.ComponentType<{ size?: number; className?: string }>;
-  }
-> = {
-  youtube: {
-    label: 'YouTube',
-    bg: 'bg-[var(--accent-youtube-tint)]',
-    text: 'text-[var(--accent-youtube-tint-text)]',
-    borderHover: 'hover:border-accent',
-    icon: YouTubeIcon
-  },
-  instagram: {
-    label: 'Instagram',
-    bg: 'bg-[var(--accent-instagram-tint)]',
-    text: 'text-[var(--accent-instagram-tint-text)]',
-    borderHover: 'hover:border-[var(--accent-instagram)]',
-    icon: InstagramIcon
-  },
-  facebook: {
-    label: 'Facebook',
-    bg: 'bg-[var(--accent-facebook-tint)]',
-    text: 'text-[var(--accent-facebook-tint-text)]',
-    borderHover: 'hover:border-[var(--accent-facebook)]',
-    icon: FacebookIcon
-  }
-};
 
 export const Home: React.FC = () => {
   const [inputUrl, setInputUrl] = useState('');
@@ -341,20 +310,20 @@ export const Home: React.FC = () => {
             <div className="rounded-[14px] bg-inset border border-border-subtle overflow-hidden">
               {recentDownloads.map((item) => {
                 const pStyle = PLATFORM_STYLES[item.platform] || PLATFORM_STYLES.youtube;
-                const PIcon = pStyle.icon;
 
                 return (
                   <div
                     key={item.id}
-                    className="px-3.5 py-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 border-b border-divider last:border-b-0 hover:bg-surface/65 transition-colors"
+                    className="group px-3.5 py-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 border-b border-divider last:border-b-0 hover:bg-surface/65 transition-colors"
                   >
                     <div className="flex items-center gap-3 min-w-0 flex-1">
-                      <div
-                        className={`w-9 h-9 rounded-[10px] ${pStyle.bg} ${pStyle.text} flex items-center justify-center flex-none`}
-                        title={pStyle.label}
-                      >
-                        <PIcon size={16} />
-                      </div>
+                      <MediaThumbnail
+                        item={item}
+                        pStyle={pStyle}
+                        isMissing={item.fileExists === false}
+                        size="sm"
+                        testId={`home-thumb-${item.id}`}
+                      />
                       <div className="min-w-0 flex-1 flex flex-col gap-0.5">
                         <div className="flex items-center gap-2 min-w-0">
                           <span

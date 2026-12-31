@@ -68,6 +68,7 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
   const [createPlaylistFolder, setCreatePlaylistFolder] = useState<boolean>(true);
   const [numberFiles, setNumberFiles] = useState<boolean>(true);
   const [skipAlreadyDownloaded, setSkipAlreadyDownloaded] = useState<boolean>(true);
+  const [diskWarning, setDiskWarning] = useState<string | null>(null);
 
   useEffect(() => {
     if (defaultSaveFolder) setSaveFolder(defaultSaveFolder);
@@ -218,8 +219,40 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
     return `≈ ${Math.max(1, Math.round(mb))} MB`;
   }, [selectedCount, estimatedSizeBytes]);
 
+  // Check free disk space when save folder or estimated playlist size changes
+  useEffect(() => {
+    if (selectedCount === 0 || !saveFolder || typeof window === 'undefined' || !window.api?.checkDiskSpace) {
+      setDiskWarning(null);
+      return;
+    }
+    let active = true;
+    window.api
+      .checkDiskSpace(saveFolder, estimatedSizeBytes)
+      .then((res) => {
+        if (!active) return;
+        setDiskWarning(res?.low ? res.message : null);
+      })
+      .catch(() => {
+        if (active) setDiskWarning(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [saveFolder, estimatedSizeBytes, selectedCount]);
+
   const handleAddPlaylistToQueue = async (andNavigateToQueue = false) => {
     if (selectedCount === 0) return;
+
+    if (typeof window !== 'undefined' && window.api?.checkDiskSpace) {
+      try {
+        const diskRes = await window.api.checkDiskSpace(saveFolder, estimatedSizeBytes);
+        if (diskRes?.low) {
+          setDiskWarning(diskRes.message);
+          const proceed = window.confirm(`${diskRes.message}\n\nContinue adding this playlist anyway?`);
+          if (!proceed) return;
+        }
+      } catch {}
+    }
 
     if (selectedCount > 200) {
       const confirmAdd = window.confirm(
@@ -592,6 +625,16 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
               {estimatedSizeFormatted}
             </span>
           </div>
+
+          {/* Low Disk Space Warning */}
+          {diskWarning && (
+            <div
+              data-testid="playlist-disk-warning"
+              className="p-2.5 rounded-[12px] bg-status-warningTint border border-status-warning/35 text-status-warning text-[11.5px] leading-snug"
+            >
+              {diskWarning}
+            </div>
+          )}
 
           {/* Side-by-Side Action Buttons (matches reference image) */}
           <div className="flex items-center gap-2.5">

@@ -8,6 +8,7 @@ import { settingsManager } from './config/settings';
 import { updatesManager, ToolId } from './config/updates';
 import { queueManager } from './download/queue';
 import { historyStore } from './download/history';
+import { checkDiskSpaceForTarget } from './download/diskSpace';
 import { detectPlaylistUrl, fetchPlaylistInfo } from './download/playlist';
 import {
   isInstagramUrl,
@@ -373,6 +374,9 @@ ipcMain.handle('playlist:fetch', (_event, url: string) => fetchPlaylistInfo(url)
 
 // History IPC Handlers
 ipcMain.handle('history:list', () => historyStore.getAllWithExistence());
+ipcMain.handle('history:get-thumbnail', (_event, id: string, filePath: string) =>
+  historyStore.getOrCreateVideoThumbnail(id, filePath)
+);
 ipcMain.handle('history:clear', () => historyStore.clear());
 ipcMain.handle('history:remove', (_event, id: string) => historyStore.remove(id));
 ipcMain.handle('history:remove-missing', () => {
@@ -439,6 +443,10 @@ ipcMain.handle('downloads:get-default', (_event, platform: string) => {
   }
   return settings.downloads?.defaultFolder || getDefaultDownloadsDir(targetPlatform);
 });
+
+ipcMain.handle('system:check-disk-space', (_event, targetDir: string, estimatedBytes?: number) =>
+  checkDiskSpaceForTarget(targetDir || getDefaultDownloadsDir('YouTube'), estimatedBytes || 0)
+);
 
 // Settings IPC Handlers
 ipcMain.handle('settings:get', () => settingsManager.getSettings());
